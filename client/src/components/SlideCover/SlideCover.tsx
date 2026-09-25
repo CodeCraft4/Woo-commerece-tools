@@ -772,12 +772,15 @@ const SlideCover = ({
   const [selectedBgIndex, setSelectedBgIndex] = useState<number | null>(null);
   const [selectedStickerIndex, setSelectedStickerIndex] = useState<number | null>(null);
 
-  const [uploadTarget, setUploadTarget] = useState<{ type: "bg" | "sticker"; index: number } | null>(null);
+  const [uploadTarget, setUploadTarget] = useState<{ type: "bg" | "sticker"; id: string | number } | null>(null);
 
   /* ------------------ user upload handlers (editable only) ------------------ */
-  const handleImageUploadClick = (type: "bg" | "sticker", index: number) => {
-    if (type === "bg") setSelectedBgIndex(index);
-    setUploadTarget({ type, index });
+  const handleImageUploadClick = (type: "bg" | "sticker", id: string | number) => {
+    if (type === "bg") {
+      const index = (layout1?.elements ?? []).findIndex((el: any) => el.id === id);
+      setSelectedBgIndex(index >= 0 ? index : null);
+    }
+    setUploadTarget({ type, id });
     fileInputRef.current?.click();
   };
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -794,16 +797,18 @@ const SlideCover = ({
         if (!prev) return prev;
         if (uploadTarget.type === "bg") {
           const elements = [...(prev.elements ?? [])];
-          const el = elements[uploadTarget.index];
+          const index = elements.findIndex((el: any) => el.id === uploadTarget.id);
+          const el = elements[index];
           if (!el?.isEditable) return prev; // why: block admin-only frames
-          elements[uploadTarget.index] = { ...el, src: dataUrl };
+          elements[index] = { ...el, src: dataUrl };
           return { ...prev, elements };
         }
         if (uploadTarget.type === "sticker") {
           const stickers = [...(prev.stickers ?? [])];
-          const st = stickers[uploadTarget.index];
+          const index = stickers.findIndex((st: any) => st.id === uploadTarget.id);
+          const st = stickers[index];
           if (!st?.isEditable) return prev;
-          stickers[uploadTarget.index] = { ...st, sticker: dataUrl };
+          stickers[index] = { ...st, sticker: dataUrl };
           return { ...prev, stickers };
         }
         return prev;
@@ -1453,7 +1458,7 @@ const SlideCover = ({
                               cursor: "pointer",
                               "&:hover": { backgroundColor: "rgba(0,0,0,0.6)" },
                             }}
-                            onClick={() => handleImageUploadClick("bg", index)}
+                            onClick={() => handleImageUploadClick("bg", el.id)}
                             title="Change background image"
                           >
                             <UploadFileRounded sx={{ color: "white" }} />
@@ -1509,7 +1514,7 @@ const SlideCover = ({
                             cursor: "pointer",
                             "&:hover": { backgroundColor: "rgba(0,0,0,0.6)" },
                           }}
-                          onClick={() => handleImageUploadClick("sticker", index)}
+                          onClick={() => handleImageUploadClick("sticker", st.id)}
                         >
                           <UploadFileRounded sx={{ color: "white", fontSize: 18 }} />
                         </Box>

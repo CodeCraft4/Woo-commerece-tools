@@ -435,12 +435,15 @@ const SlideSpread = ({
   const [selectedStickerIndex2, setSelectedStickerIndex2] = useState<number | null>(null);
 
 
-  const [uploadTarget, setUploadTarget] = useState<{ type: "bg" | "sticker"; index: number } | null>(null);
+  const [uploadTarget, setUploadTarget] = useState<{ type: "bg" | "sticker"; id: string | number } | null>(null);
 
   /* ------------------ user upload handlers (editable only) ------------------ */
-  const handleImageUploadClick = (type: "bg" | "sticker", index: number) => {
-    if (type === "bg") setSelectedBgIndex2(index);
-    setUploadTarget({ type, index });
+  const handleImageUploadClick = (type: "bg" | "sticker", id: string | number) => {
+    if (type === "bg") {
+      const index = (layout2?.elements ?? []).findIndex((el: any) => el.id === id);
+      setSelectedBgIndex2(index >= 0 ? index : null);
+    }
+    setUploadTarget({ type, id });
     fileInputRef.current?.click();
   };
 
@@ -454,15 +457,17 @@ const SlideSpread = ({
         if (!prev) return prev;
         if (uploadTarget.type === "bg") {
           const elements = [...prev.elements];
-          const el = elements[uploadTarget.index];
+          const index = elements.findIndex((el: any) => el.id === uploadTarget.id);
+          const el = elements[index];
           if (!el?.isEditable) return prev;
-          elements[uploadTarget.index] = { ...el, src: dataUrl };
+          elements[index] = { ...el, src: dataUrl };
           return { ...prev, elements };
         } else {
           const stickers = [...prev.stickers];
-          const st = stickers[uploadTarget.index];
+          const index = stickers.findIndex((st: any) => st.id === uploadTarget.id);
+          const st = stickers[index];
           if (!st?.isEditable) return prev;
-          stickers[uploadTarget.index] = { ...st, sticker: dataUrl };
+          stickers[index] = { ...st, sticker: dataUrl };
           return { ...prev, stickers };
         }
       });
@@ -2414,7 +2419,7 @@ const SlideSpread = ({
                                 cursor: "pointer",
                                 "&:hover": { backgroundColor: "rgba(0,0,0,0.6)" },
                               }}
-                              onClick={() => handleImageUploadClick("bg", index)}
+                              onClick={() => handleImageUploadClick("bg", el.id)}
                               title="Change background image"
                             >
                               <UploadFileRounded sx={{ color: "white" }} />
@@ -2431,7 +2436,7 @@ const SlideSpread = ({
                       <Box component="img" src={st.sticker || undefined}
                         sx={{ width: st.width, height: st.height, objectFit: "contain", display: "block", pointerEvents: "none" }} />
                       {st.isEditable && (
-                        <Box onClick={() => handleImageUploadClick("sticker", i)}
+                        <Box onClick={() => handleImageUploadClick("sticker", st.id)}
                           sx={{
                             position: "absolute", top: "50%", left: "50%", transform: "translate(-50%,-50%)",
                             backgroundColor: "rgba(0,0,0,0.4)", borderRadius: "50%", width: 36, height: 36,
