@@ -1,6 +1,7 @@
-import { useState, useRef, useEffect, type Dispatch, type SetStateAction, type ChangeEvent } from "react";
-import { Box, IconButton, useMediaQuery, useTheme } from "@mui/material";
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, type Dispatch, type SetStateAction, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { Box, IconButton, Tooltip, Typography, useMediaQuery, useTheme } from "@mui/material";
 import {
+  Add,
   ArrowBackIos,
   ArrowForwardIos,
   AudiotrackOutlined,
@@ -8,7 +9,10 @@ import {
   CollectionsOutlined,
   EmojiEmotionsOutlined,
   FilterFramesOutlined,
+  FitScreen,
+  PanToolAlt,
   PictureAsPdfOutlined,
+  Remove,
   SlideshowOutlined,
   TitleOutlined,
   WallpaperOutlined,
@@ -111,6 +115,9 @@ const TOOLBAR_GAP = 14;
 const TOOLBAR_BOTTOM_H = 84;
 const PDF_IMAGE_MAX_WIDTH = 360;
 const PDF_IMAGE_MAX_HEIGHT = 520;
+const MIN_CANVAS_SCALE = 0.2;
+const MAX_CANVAS_SCALE = 3;
+const CANVAS_ZOOM_STEP = 1.12;
 
 type wishCardType = {
   adminEditor?: any
@@ -125,6 +132,7 @@ const WishCard = (props: wishCardType) => {
   const isCompact = useMediaQuery(theme.breakpoints.down("md"));
 
   const [activeIndex, setActiveIndex] = useState(0);
+  const [selectedEditorImageIds, setSelectedEditorImageIds] = useState<string[]>([]);
   const [activePopup, setActivePopup] = useState(null);
 
   // const [addTextRightSide, setAddTextRightSide] = useState(false);
@@ -153,7 +161,40 @@ const WishCard = (props: wishCardType) => {
     "size" | "color" | "family" | "textAlign" | "lineHeight" | null
   >(null);
 
-  const [canvasScale, setCanvasScale] = useState(1);
+  const [fitScale, setFitScale] = useState(1);
+  const [zoomFactor, setZoomFactor] = useState(1);
+  const [panMode, setPanMode] = useState(false);
+  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  const [zoomControlsPosition, setZoomControlsPosition] = useState({ left: 8, top: 8 });
+  const panPointerRef = useRef<{ id: number; x: number; y: number; startX: number; startY: number } | null>(null);
+  const [elementControlsHidden, setElementControlsHidden] = useState(false);
+  const canvasScale = Math.min(MAX_CANVAS_SCALE, Math.max(MIN_CANVAS_SCALE, fitScale * zoomFactor));
+  const zoomFactorRef = useRef(zoomFactor);
+  zoomFactorRef.current = zoomFactor;
+  const elementControlsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const resetElementControlsTimeout = useCallback(() => {
+    if (!adminEditor) return;
+    setElementControlsHidden(false);
+    if (elementControlsTimeoutRef.current) {
+      clearTimeout(elementControlsTimeoutRef.current);
+    }
+    elementControlsTimeoutRef.current = setTimeout(() => {
+      setElementControlsHidden(true);
+      elementControlsTimeoutRef.current = null;
+    }, 5000);
+  }, [adminEditor]);
+
+  useEffect(() => {
+    if (!adminEditor) return;
+    resetElementControlsTimeout();
+    return () => {
+      if (elementControlsTimeoutRef.current) {
+        clearTimeout(elementControlsTimeoutRef.current);
+        elementControlsTimeoutRef.current = null;
+      }
+    };
+  }, [activeIndex, adminEditor, resetElementControlsTimeout]);
 
   const {
     setIsSlideActive1,
@@ -161,6 +202,7 @@ const WishCard = (props: wishCardType) => {
     setDraggableImages1,
     draggableImages1,
     setSelectedImage1,
+    selectedShapeImageId1,
   } = useSlide1();
   const {
     setTips,
@@ -168,6 +210,7 @@ const WishCard = (props: wishCardType) => {
     setDraggableImages: setDraggableImages2,
     draggableImages: draggableImages2,
     setSelectedImage: setSelectedImage2,
+    selectedShapeImageId2,
   } = useSlide2();
   const {
     setTips3,
@@ -175,6 +218,7 @@ const WishCard = (props: wishCardType) => {
     setDraggableImages3,
     draggableImages3,
     setSelectedImage3,
+    selectedShapeImageId3,
   } = useSlide3();
   const {
     setIsSlideActive4,
@@ -182,6 +226,7 @@ const WishCard = (props: wishCardType) => {
     setDraggableImages4,
     draggableImages4,
     setSelectedImage4,
+    selectedShapeImageId4,
   } = useSlide4();
 
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
@@ -198,6 +243,92 @@ const WishCard = (props: wishCardType) => {
     slide3: { setImages: setDraggableImages3, setSelected: setSelectedImage3 },
     slide4: { setImages: setDraggableImages4, setSelected: setSelectedImage4 },
   };
+
+  const handleEditorImageMouseDownCapture = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!adminEditor) return;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const object = target?.closest<HTMLElement>("[data-admin-editor-image-id]");
+    if (!object) {
+      if (target === event.currentTarget) setSelectedEditorImageIds([]);
+      return;
+    }
+
+    if (target?.closest(".non-draggable, .no-drag, button")) return;
+    const id = object.dataset.adminEditorImageId;
+    if (!id) return;
+    const additive = event.shiftKey || event.metaKey || event.ctrlKey;
+    const nextSelection =
+      additive
+        ? selectedEditorImageIds.includes(id)
+          ? selectedEditorImageIds.filter((selectedId) => selectedId !== id)
+          : [...selectedEditorImageIds, id]
+        : [id];
+    setSelectedEditorImageIds(nextSelection);
+    event.currentTarget
+      .querySelectorAll(".admin-editor-image-multi-selected")
+      .forEach((element) => element.classList.remove("admin-editor-image-multi-selected"));
+    nextSelection.forEach((selectedId) => {
+      const selectedObject = Array.from(
+        event.currentTarget.querySelectorAll<HTMLElement>("[data-admin-editor-image-id]")
+      ).find((element) => element.dataset.adminEditorImageId === selectedId);
+      selectedObject?.classList.add("admin-editor-image-multi-selected");
+    });
+    event.currentTarget.focus({ preventScroll: true });
+  };
+
+  const toggleSelectedEditorImageGroup = () => {
+    if (!selectedEditorImageIds.length) return;
+
+    const images = [draggableImages1, draggableImages2, draggableImages3, draggableImages4][activeIndex] ?? [];
+    const selected = images.filter((image: any) => selectedEditorImageIds.includes(String(image.id)));
+    if (!selected.length) return;
+
+    const groupIds = new Set(selected.map((image: any) => image.groupId).filter(Boolean));
+    const isSameGroup = selected.length === selectedEditorImageIds.length &&
+      groupIds.size === 1 &&
+      selected.every((image: any) => image.groupId === [...groupIds][0]);
+    if (!isSameGroup && selected.length < 2) return;
+
+    const nextGroupId = isSameGroup ? undefined : `group_${Date.now()}`;
+    const setters = [setDraggableImages1, setDraggableImages2, setDraggableImages3, setDraggableImages4];
+    setters[activeIndex]((prev: any[]) =>
+      prev.map((image) =>
+        selectedEditorImageIds.includes(String(image.id))
+          ? { ...image, groupId: nextGroupId }
+          : image
+      )
+    );
+  };
+
+  const handleEditorGroupShortcut = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== "g") return;
+    const target = event.target as HTMLElement;
+    if (target.isContentEditable || target.closest("input, textarea, select")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    toggleSelectedEditorImageGroup();
+  };
+
+  const activeEditorImages = [draggableImages1, draggableImages2, draggableImages3, draggableImages4][activeIndex] ?? [];
+  const selectedEditorImages = activeEditorImages.filter((image: any) =>
+    selectedEditorImageIds.includes(String(image.id))
+  );
+  const selectedEditorGroupIds = new Set(
+    selectedEditorImages.map((image: any) => image.groupId).filter(Boolean)
+  );
+  const selectedEditorImagesAreGrouped =
+    selectedEditorImages.length === selectedEditorImageIds.length &&
+    selectedEditorGroupIds.size === 1 &&
+    selectedEditorImages.every((image: any) => image.groupId === [...selectedEditorGroupIds][0]);
+
+  useEffect(() => {
+    setSelectedEditorImageIds([]);
+    slideCanvasRefs.current.forEach((canvas) => {
+      canvas
+        ?.querySelectorAll(".admin-editor-image-multi-selected")
+        .forEach((element) => element.classList.remove("admin-editor-image-multi-selected"));
+    });
+  }, [activeIndex]);
 
   // ==============SLIDE STATE MANAGEMENT=======================
   // Function to handle slide changes and manage state
@@ -333,6 +464,7 @@ const WishCard = (props: wishCardType) => {
 
   // Main box scroll refs and drag state
   const mainRef: any = useRef(null);
+  const pinchStartRef = useRef<{ distance: number; zoomFactor: number } | null>(null);
   const isMainDragging: any = useRef(false);
   const mainStartX: any = useRef(0);
   const mainScrollLeft: any = useRef(0);
@@ -345,6 +477,223 @@ const WishCard = (props: wishCardType) => {
   const isThumbDragging: any = useRef(false);
   const thumbStartX: any = useRef(0);
   const thumbScrollLeft: any = useRef(0);
+
+  const clampZoomFactor = useCallback((factor: number) => {
+    const safeFitScale = Math.max(fitScale, 0.01);
+    return Math.min(
+      MAX_CANVAS_SCALE / safeFitScale,
+      Math.max(MIN_CANVAS_SCALE / safeFitScale, factor),
+    );
+  }, [fitScale]);
+
+  const zoomBy = useCallback((factor: number) => {
+    setZoomFactor((current) => clampZoomFactor(current * factor));
+  }, [clampZoomFactor]);
+
+  const getPanLimits = useCallback((scale: number) => ({
+    x: Math.max(0, BASE_SLIDE_W * (scale - fitScale)),
+    y: Math.max(0, BASE_SLIDE_H * (scale - fitScale)),
+  }), [fitScale]);
+
+  const updatePan = (x: number, y: number) => {
+    const limits = getPanLimits(canvasScale);
+    setPanOffset({
+      x: Math.min(0, Math.max(-limits.x, x)),
+      y: Math.min(0, Math.max(-limits.y, y)),
+    });
+  };
+
+  const startCanvasPan = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!adminEditor || !panMode || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    panPointerRef.current = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      startX: panOffset.x,
+      startY: panOffset.y,
+    };
+  };
+
+  const moveCanvasPan = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = panPointerRef.current;
+    if (!start || start.id !== event.pointerId) return;
+    updatePan(start.startX + event.clientX - start.x, start.startY + event.clientY - start.y);
+  };
+
+  const stopCanvasPan = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (panPointerRef.current?.id !== event.pointerId) return;
+    panPointerRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const fitCanvasToScreen = () => {
+    setZoomFactor(1);
+    setPanOffset({ x: 0, y: 0 });
+    setPanMode(false);
+  };
+
+  useLayoutEffect(() => {
+    if (!adminEditor) return;
+    const canvas = slideCanvasRefs.current[activeIndex];
+    if (!canvas) return;
+
+    const updatePosition = () => {
+      const rect = canvas.getBoundingClientRect();
+      const panelWidth = Math.min(
+        selectedEditorImageIds.length > 0 ? 360 : 196,
+        window.innerWidth - 16,
+      );
+      setZoomControlsPosition({
+        left: Math.max(8, Math.min(window.innerWidth - panelWidth - 8, rect.right - panelWidth)),
+        top: Math.max(8, rect.top - 48),
+      });
+    };
+
+    updatePosition();
+    const canvasObserver = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(updatePosition)
+      : null;
+    canvasObserver?.observe(canvas);
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    const scroller = mainRef.current as HTMLDivElement | null;
+    scroller?.addEventListener("scroll", updatePosition, { passive: true });
+
+    return () => {
+      canvasObserver?.disconnect();
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+      scroller?.removeEventListener("scroll", updatePosition);
+    };
+  }, [activeIndex, adminEditor, canvasScale, fitScale, selectedEditorImageIds.length]);
+
+  const nudgeSelectedImage = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+    const target = event.target as HTMLElement;
+    if (target.isContentEditable || target.closest("input, textarea, select")) return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+
+    const selectedId = [
+      selectedShapeImageId1,
+      selectedShapeImageId2,
+      selectedShapeImageId3,
+      selectedShapeImageId4,
+    ][activeIndex];
+    if (!selectedId) return;
+
+    const images = [draggableImages1, draggableImages2, draggableImages3, draggableImages4][activeIndex];
+    const selected = images.find((image: any) => image.id === selectedId);
+    if (!selected || selected.locked) return;
+
+    event.preventDefault();
+    const step = event.shiftKey ? 10 : 1;
+    const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
+    const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
+    const setters = [setDraggableImages1, setDraggableImages2, setDraggableImages3, setDraggableImages4];
+    setters[activeIndex]((prev: any[]) =>
+      prev.map((image) =>
+        image.id === selectedId ? { ...image, x: image.x + dx, y: image.y + dy } : image
+      )
+    );
+  };
+
+  useEffect(() => {
+    const limits = getPanLimits(canvasScale);
+    setPanOffset((current) => ({
+      x: Math.min(0, Math.max(-limits.x, current.x)),
+      y: Math.min(0, Math.max(-limits.y, current.y)),
+    }));
+  }, [canvasScale, fitScale, getPanLimits]);
+
+  useEffect(() => {
+    if (!adminEditor) return;
+    const canvas = slideCanvasRefs.current[activeIndex];
+    if (!canvas) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!canvas.matches(":hover") || (!event.ctrlKey && !event.metaKey) || event.altKey) return;
+
+      const zoomIn = event.key === "+" || event.key === "=" || event.code === "NumpadAdd";
+      const zoomOut = event.key === "-" || event.key === "_" || event.code === "NumpadSubtract";
+      if (!zoomIn && !zoomOut) return;
+
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      zoomBy(zoomIn ? CANVAS_ZOOM_STEP : 1 / CANVAS_ZOOM_STEP);
+    };
+
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [activeIndex, adminEditor, fitScale, zoomBy]);
+
+  useEffect(() => {
+    if (!adminEditor) return;
+    const canvas = slideCanvasRefs.current[activeIndex];
+    if (!canvas) return;
+
+    const handleWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      zoomBy(event.deltaY < 0 ? CANVAS_ZOOM_STEP : 1 / CANVAS_ZOOM_STEP);
+    };
+
+    canvas.addEventListener("wheel", handleWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", handleWheel);
+  }, [activeIndex, adminEditor, fitScale, zoomBy]);
+
+  useEffect(() => {
+    if (!adminEditor) return;
+    const container = slideCanvasRefs.current[activeIndex];
+    if (!container) return;
+
+    const distanceBetweenTouches = (touches: TouchList) => {
+      const dx = touches[0].clientX - touches[1].clientX;
+      const dy = touches[0].clientY - touches[1].clientY;
+      return Math.hypot(dx, dy);
+    };
+
+    const handleTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 2) {
+        pinchStartRef.current = null;
+        return;
+      }
+      pinchStartRef.current = {
+        distance: distanceBetweenTouches(event.touches),
+        zoomFactor: zoomFactorRef.current,
+      };
+      isMainDragging.current = false;
+    };
+
+    const handleTouchMove = (event: TouchEvent) => {
+      const start = pinchStartRef.current;
+      if (!start || event.touches.length !== 2 || start.distance <= 0) return;
+      event.preventDefault();
+      setZoomFactor(
+        clampZoomFactor(start.zoomFactor * start.distance / distanceBetweenTouches(event.touches)),
+      );
+    };
+
+    const clearPinch = () => {
+      pinchStartRef.current = null;
+    };
+
+    container.addEventListener("touchstart", handleTouchStart, { passive: true });
+    container.addEventListener("touchmove", handleTouchMove, { passive: false });
+    container.addEventListener("touchend", clearPinch, { passive: true });
+    container.addEventListener("touchcancel", clearPinch, { passive: true });
+
+    return () => {
+      container.removeEventListener("touchstart", handleTouchStart);
+      container.removeEventListener("touchmove", handleTouchMove);
+      container.removeEventListener("touchend", clearPinch);
+      container.removeEventListener("touchcancel", clearPinch);
+    };
+  }, [activeIndex, adminEditor, fitScale, clampZoomFactor]);
   // Main drag handlers
   const onMainMouseDown = (e: any) => {
     isMainDragging.current = true;
@@ -405,6 +754,7 @@ const WishCard = (props: wishCardType) => {
     if (index === 3) setIsSlideActive4(true);
 
     setActiveIndex(index);
+    setPanOffset({ x: 0, y: 0 });
     centerSlide(index);
   };
 
@@ -443,7 +793,7 @@ const WishCard = (props: wishCardType) => {
   useEffect(() => {
     // ensure centered after layout changes
     requestAnimationFrame(() => centerSlide(activeIndex, "auto"));
-  }, [activeIndex, sidePadPx]);
+  }, [activeIndex, sidePadPx, canvasScale]);
 
   useEffect(() => {
     const container = mainRef.current as HTMLDivElement | null;
@@ -452,13 +802,25 @@ const WishCard = (props: wishCardType) => {
     const updateScale = () => {
       const rect = container.getBoundingClientRect();
       const thumbsH = thumbBarRef.current?.getBoundingClientRect().height ?? 0;
+      let scrollOffset = window.scrollY || document.documentElement.scrollTop || 0;
+      for (let ancestor = container.parentElement; ancestor; ancestor = ancestor.parentElement) {
+        const style = window.getComputedStyle(ancestor);
+        if (
+          ancestor.scrollHeight > ancestor.clientHeight &&
+          /(auto|scroll)/.test(style.overflowY)
+        ) {
+          scrollOffset += ancestor.scrollTop;
+          break;
+        }
+      }
+      const layoutTop = rect.top + scrollOffset;
       const maxW = Math.max(0, rect.width - 16);
       const bottomReserve = isCompact ? TOOLBAR_BOTTOM_H : 0;
-      const maxH = Math.max(0, window.innerHeight - rect.top - thumbsH - bottomReserve - 24);
+      const maxH = Math.max(0, window.innerHeight - layoutTop - thumbsH - bottomReserve - 24);
       const scaleW = maxW / BASE_SLIDE_W;
       const scaleH = maxH / BASE_SLIDE_H;
       const next = Math.min(1, scaleW, scaleH);
-      setCanvasScale((prev) => {
+      setFitScale((prev) => {
         const rounded = Number(next.toFixed(3));
         return Math.abs(prev - rounded) > 0.002 ? rounded : prev;
       });
@@ -663,17 +1025,9 @@ const WishCard = (props: wishCardType) => {
   }, [draggableImages1, draggableImages2, draggableImages3, draggableImages4]);
 
 
-  const scaledW = Math.round(BASE_SLIDE_W * canvasScale);
-  const scaledH = Math.round(BASE_SLIDE_H * canvasScale);
-  const isScaled = canvasScale < 1;
-  const canvasW = isScaled ? scaledW : BASE_SLIDE_W;
-  const canvasH = isScaled ? scaledH : BASE_SLIDE_H;
-  const slideItemWidth = `${canvasW}px`;
-  const slideItemHeight = isCompact
-    ? `${canvasH + TOOLBAR_BOTTOM_H}px`
-    : `${canvasH}px`;
+  const fitCanvasH = Math.round(BASE_SLIDE_H * fitScale);
   const toolbarSideWidth = `${TOOLBAR_SIDE_W}px`;
-  const toolbarBottomWidth = `${canvasW}px`;
+  const toolbarBottomWidth = "min(calc(100vw - 16px), 500px)";
 
   return (
     <DndProvider backend={HTML5Backend}>
@@ -686,6 +1040,7 @@ const WishCard = (props: wishCardType) => {
       />
       {/* One Box for Tools */}
       <Box
+        className={adminEditor ? "admin-editor-wishcard" : undefined}
         sx={{
           maxWidth: "100%",
           margin: "auto",
@@ -693,9 +1048,50 @@ const WishCard = (props: wishCardType) => {
           userSelect: "none",
           position: "relative",
           height: '100%',
+          "& .admin-editor-popup-panel": {
+            "@media (min-width: 900px)": {
+              left: "calc(268px + clamp(72px, 6vw, 88px) + 12px) !important",
+              position: "fixed !important",
+              top: "50vh !important",
+              transform: "translateY(-50%) !important",
+              width: "min(390px, calc(100vw - 268px - clamp(72px, 6vw, 88px) - 24px)) !important",
+              height: "min(600px, calc(100dvh - 24px)) !important",
+              maxHeight: "calc(100dvh - 24px) !important",
+              boxSizing: "border-box",
+              overflowY: "auto !important",
+              overscrollBehaviorY: "contain",
+              WebkitOverflowScrolling: "touch",
+              mb: "0 !important",
+            },
+          },
+          "& .admin-editor-canvas .admin-editor-object:not(.admin-editor-object-active) .no-drag, & .admin-editor-canvas .admin-editor-object:not(.admin-editor-object-active) .non-draggable, & .admin-editor-canvas .admin-editor-object:not(.admin-editor-object-active) .react-resizable-handle": {
+            display: "none !important",
+          },
+          "& .admin-editor-canvas .admin-editor-object-active::after": {
+            content: '""',
+            position: "absolute",
+            inset: 0,
+            boxSizing: "border-box",
+            border: "2px solid #1976d2",
+            transform: "rotate(var(--admin-editor-controller-rotation, 0deg))",
+            transformOrigin: "center",
+            pointerEvents: "none",
+            zIndex: 9998,
+          },
+          "& .admin-editor-canvas .admin-editor-image-multi-selected::after": {
+            content: '""',
+            position: "absolute",
+            inset: 0,
+            boxSizing: "border-box",
+            border: "2px dashed #1976d2",
+            transform: "rotate(var(--admin-editor-controller-rotation, 0deg))",
+            transformOrigin: "center",
+            pointerEvents: "none",
+            zIndex: 9997,
+          },
           "--card-slide-w": `${BASE_SLIDE_W}px`,
           "--card-slide-h": `${BASE_SLIDE_H}px`,
-          "--card-slide-display-h": `${canvasH}px`,
+          "--card-slide-display-h": `${fitCanvasH}px`,
           "--card-toolbar-w": toolbarSideWidth,
           "--card-toolbar-gap": `${TOOLBAR_GAP}px`,
           // p: 1
@@ -733,14 +1129,27 @@ const WishCard = (props: wishCardType) => {
           />
           {slides.map((e, index) => {
             const isActive = index === activeIndex;
+            const slideScale = isActive ? canvasScale : fitScale;
+            const slideW =
+              Math.abs(slideScale - 1) > 0.001
+                ? Math.round(BASE_SLIDE_W * slideScale)
+                : BASE_SLIDE_W;
+            const slideH =
+              Math.abs(slideScale - 1) > 0.001
+                ? Math.round(BASE_SLIDE_H * slideScale)
+                : BASE_SLIDE_H;
             const showToolbar = adminEditor
               ? isActive
               : isActive && (index === 1 || index === 2);
             const toolbarSx = isCompact
               ? {
-                position: "absolute",
-                left: "50%",
-                bottom: 0,
+                position: "fixed",
+                left: {
+                  xs: "50%",
+                  sm: "calc(260px + (100vw - 260px) / 2)",
+                  md: "calc(260px + (100vw - 260px) / 2)",
+                },
+                bottom: `${TOOLBAR_BOTTOM_H + 40}px`,
                 transform: "translateX(-50%)",
                 width: toolbarBottomWidth,
                 height: `${TOOLBAR_BOTTOM_H}px`,
@@ -769,18 +1178,28 @@ const WishCard = (props: wishCardType) => {
                   borderRadius: "20px",
                 },
               }
-              : toolbarContainerStyle;
+              : adminEditor
+                ? adminToolbarContainerStyle
+                : toolbarContainerStyle;
+            const toolbarButtonStyle = adminEditor
+              ? adminToolbarButtonStyle
+              : editingButtonStyle;
+            const toolbarButtonSx = (popupName?: string) => ({
+              ...toolbarButtonStyle,
+              ...(adminEditor && popupName && activePopup === popupName
+                ? { bgcolor: "#0878ff" }
+                : {}),
+            });
             return (
               <Box
                 key={e.id}
                 sx={{
                   flex: "0 0 auto",
-                  width: slideItemWidth,
-                  height: slideItemHeight,
+                  width: `${slideW}px`,
+                  height: `${slideH}px`,
                   display: "flex",
                   alignItems: isCompact ? "flex-start" : "center",
                   justifyContent: isCompact ? "center" : "flex-end",
-                  pb: isCompact ? `${TOOLBAR_BOTTOM_H}px` : 0,
                   transition: "all 0.3s ease",
                   position: "relative",
                   scrollSnapAlign: "center",
@@ -790,7 +1209,7 @@ const WishCard = (props: wishCardType) => {
                 {showToolbar && (
                   <Box sx={toolbarSx}>
                     <IconButton
-                      sx={editingButtonStyle}
+                      sx={toolbarButtonSx("layout")}
                       onClick={() => togglePopup("layout")}
                       aria-label="Layout"
                     >
@@ -798,7 +1217,7 @@ const WishCard = (props: wishCardType) => {
                       Layout
                     </IconButton>
                     <IconButton
-                      sx={editingButtonStyle}
+                      sx={toolbarButtonSx("text")}
                       onClick={() => togglePopup("text")}
                       aria-label="Text"
                     >
@@ -807,7 +1226,7 @@ const WishCard = (props: wishCardType) => {
                     </IconButton>
                     {adminEditor && (
                       <IconButton
-                        sx={editingButtonStyle}
+                        sx={toolbarButtonSx("frames")}
                         onClick={() => togglePopup("frames")}
                         aria-label="Frames"
                       >
@@ -816,7 +1235,7 @@ const WishCard = (props: wishCardType) => {
                       </IconButton>
                     )}
                     <IconButton
-                      sx={editingButtonStyle}
+                      sx={toolbarButtonSx("photo")}
                       onClick={() => togglePopup("photo")}
                       aria-label="Photo"
                     >
@@ -825,7 +1244,7 @@ const WishCard = (props: wishCardType) => {
                     </IconButton>
                     {adminEditor && index === 0 && (
                       <IconButton
-                        sx={editingButtonStyle}
+                        sx={toolbarButtonStyle}
                         onClick={handlePdfIconClick}
                         aria-label="PDF"
                         disabled={isPdfProcessing}
@@ -836,7 +1255,7 @@ const WishCard = (props: wishCardType) => {
                     )}
                     {adminEditor && (
                       <IconButton
-                        sx={editingButtonStyle}
+                        sx={toolbarButtonSx("BgChanger")}
                         onClick={() => togglePopup("BgChanger")}
                         aria-label="BgChanger"
                       >
@@ -845,7 +1264,7 @@ const WishCard = (props: wishCardType) => {
                       </IconButton>
                     )}
                     <IconButton
-                      sx={editingButtonStyle}
+                      sx={toolbarButtonSx("sticker")}
                       onClick={() => togglePopup("sticker")}
                       aria-label="Sticker"
                     >
@@ -857,7 +1276,7 @@ const WishCard = (props: wishCardType) => {
                         togglePopup("video");
                         triggerTipsForSlide(index);
                       }}
-                      sx={editingButtonStyle}
+                      sx={toolbarButtonSx("video")}
                     >
                       <SlideshowOutlined fontSize="large" />
                       Video
@@ -867,7 +1286,7 @@ const WishCard = (props: wishCardType) => {
                         togglePopup("audio");
                         triggerTipsForSlide(index);
                       }}
-                      sx={editingButtonStyle}
+                      sx={toolbarButtonSx("audio")}
                     >
                       <AudiotrackOutlined fontSize="large" />
                       Audio
@@ -877,8 +1296,8 @@ const WishCard = (props: wishCardType) => {
 
                 <Box
                   sx={{
-                    width: `${canvasW}px`,
-                    height: `${canvasH}px`,
+                  width: `${slideW}px`,
+                  height: `${slideH}px`,
                     borderRadius: 2,
                     overflow: "hidden",
                     display: "flex",
@@ -886,7 +1305,30 @@ const WishCard = (props: wishCardType) => {
                     boxShadow: 5,
                     backgroundColor: "#fff",
                     position: "relative",
+                    touchAction: adminEditor && isActive ? "none" : "auto",
+                    cursor: adminEditor && isActive && panMode ? "grab" : undefined,
+                    "&.admin-editor-controls-hidden .no-drag, &.admin-editor-controls-hidden .non-draggable": {
+                      opacity: 0,
+                      pointerEvents: "none",
+                      visibility: "hidden",
+                    },
                   }}
+                  className={`${adminEditor ? "admin-editor-canvas" : ""}${adminEditor && isActive && elementControlsHidden ? " admin-editor-controls-hidden" : ""}` || undefined}
+                  tabIndex={adminEditor && isActive ? 0 : undefined}
+                  onClickCapture={isActive ? resetElementControlsTimeout : undefined}
+                  onKeyDown={isActive ? (event) => {
+                    resetElementControlsTimeout();
+                    handleEditorGroupShortcut(event);
+                    nudgeSelectedImage(event);
+                  } : undefined}
+                  onMouseDownCapture={isActive ? handleEditorImageMouseDownCapture : undefined}
+                  onMouseEnter={(event) => {
+                    if (adminEditor && isActive) event.currentTarget.focus({ preventScroll: true });
+                  }}
+                  onPointerDown={isActive ? startCanvasPan : undefined}
+                  onPointerMove={isActive ? moveCanvasPan : undefined}
+                  onPointerUp={isActive ? stopCanvasPan : undefined}
+                  onPointerCancel={isActive ? stopCanvasPan : undefined}
                   ref={(node: HTMLDivElement | null) => {
                     slideCanvasRefs.current[index] = node;
                   }}
@@ -895,8 +1337,9 @@ const WishCard = (props: wishCardType) => {
                     sx={{
                       width: `${BASE_SLIDE_W}px`,
                       height: `${BASE_SLIDE_H}px`,
-                      transform: isScaled ? `scale(${canvasScale})` : "none",
+                      transform: `translate(${isActive ? panOffset.x : 0}px, ${isActive ? panOffset.y : 0}px) scale(${slideScale})`,
                       transformOrigin: "top left",
+                      pointerEvents: adminEditor && isActive && panMode ? "none" : "auto",
                     }}
                   >
                   {e.id === 1 ? (
@@ -907,7 +1350,7 @@ const WishCard = (props: wishCardType) => {
                       rightBox={true}
                       isCaptureMode={true}
                       isAdminEditor={adminEditor}
-                      canvasScale={canvasScale}
+                      canvasScale={slideScale}
                     // coverPng={coverPng}
                     />
                   ) : e.id === 2 ? (
@@ -917,7 +1360,7 @@ const WishCard = (props: wishCardType) => {
                       addTextRight={addTextCount}
                       rightBox={true}
                       isAdminEditor={adminEditor}
-                      canvasScale={canvasScale}
+                      canvasScale={slideScale}
                     />
                   ) : e.id === 3 ? (
                     <SpreadRightSide
@@ -926,7 +1369,7 @@ const WishCard = (props: wishCardType) => {
                       addTextRight={addTextCountRight}
                       rightBox={true}
                       isAdminEditor={adminEditor}
-                      canvasScale={canvasScale}
+                      canvasScale={slideScale}
                     />
                   ) : (
                     <SlideLogo
@@ -935,11 +1378,100 @@ const WishCard = (props: wishCardType) => {
                       addTextRight={addTextCountLast}
                       rightBox={true}
                       isAdminEditor={adminEditor}
-                      canvasScale={canvasScale}
+                      canvasScale={slideScale}
                     />
                   )}
                   </Box>
                 </Box>
+                {adminEditor && isActive && (
+                  <Box
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onMouseDown={(event) => event.stopPropagation()}
+                    sx={{
+                      position: "fixed",
+                      top: `${zoomControlsPosition.top}px`,
+                      left: `${zoomControlsPosition.left}px`,
+                      zIndex: 3000,
+                      display: "flex",
+                      gap: 0.5,
+                      alignItems: "center",
+                      p: 0.5,
+                      borderRadius: 2,
+                      bgcolor: "rgba(13, 27, 61, 0.92)",
+                      boxShadow: 2,
+                    }}
+                  >
+                    {selectedEditorImageIds.length > 0 && (
+                      <Box
+                        component="button"
+                        type="button"
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onClick={toggleSelectedEditorImageGroup}
+                        title="Toggle grouping (Ctrl+G)"
+                        sx={{
+                          flexShrink: 0,
+                          whiteSpace: "nowrap",
+                          border: 0,
+                          borderRadius: 1,
+                          px: 1.25,
+                          py: 0.75,
+                          color: "#fff",
+                          backgroundColor: "#252525",
+                          font: "inherit",
+                          fontSize: 12,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {selectedEditorImageIds.length} selected · {selectedEditorImagesAreGrouped ? "Ungroup" : "Group"}
+                      </Box>
+                    )}
+                    <Tooltip title={panMode ? "Exit pan mode" : "Pan canvas"}>
+                      <IconButton
+                        size="small"
+                        aria-label={panMode ? "Exit pan mode" : "Pan canvas"}
+                        aria-pressed={panMode}
+                        onClick={() => setPanMode((current) => !current)}
+                        sx={{ color: "white", bgcolor: panMode ? "#0878ff" : "transparent" }}
+                      >
+                        <PanToolAlt fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title="Zoom out">
+                      <IconButton
+                        size="small"
+                        aria-label="Zoom out"
+                        onClick={() => zoomBy(1 / CANVAS_ZOOM_STEP)}
+                        sx={{ color: "white" }}
+                      >
+                        <Remove fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    <Typography sx={{ color: "white", minWidth: 42, fontSize: 12 }}>
+                      {Math.round((canvasScale / Math.max(fitScale, 0.01)) * 100)}%
+                    </Typography>
+                    <Tooltip title="Zoom in">
+                      <IconButton
+                        size="small"
+                        aria-label="Zoom in"
+                        onClick={() => zoomBy(CANVAS_ZOOM_STEP)}
+                        sx={{ color: "white" }}
+                      >
+                        <Add fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title="Fit to screen">
+                      <IconButton
+                        size="small"
+                        aria-label="Fit to screen"
+                        onClick={fitCanvasToScreen}
+                        sx={{ color: "white" }}
+                      >
+                        <FitScreen fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  </Box>
+                )}
               </Box>
             );
           })}
@@ -988,13 +1520,6 @@ const WishCard = (props: wishCardType) => {
                 />
               )}
 
-              {activePopup === "photo" && (
-                <ImageAdjustment1
-                  onClose={() => setActivePopup(null)}
-                  activeIndex={activeIndex}
-                // togglePopup={togglePopup("photo")}
-                />
-              )}
               {activePopup === "frames" && (
                 <ShapeFrames
                   onClose={() => setActivePopup(null)}
@@ -1341,12 +1866,30 @@ const WishCard = (props: wishCardType) => {
             alignItems: "center",
             justifyContent: "center",
             gap: 1,
-            position: "relative",
-            bottom: { md: 20, sm: 20, xs: -10 },
-            width: '100%',
+            position: "fixed",
+            left: {
+              xs: "50%",
+              sm: "calc(260px + (100vw - 260px) / 2)",
+              md: "calc(260px + (100vw - 260px) / 2)",
+            },
+            bottom: 8,
+            transform: "translateX(-50%)",
+            width: "max-content",
+            maxWidth: "calc(100vw - 16px)",
+            minHeight: 104,
             userSelect: "none",
-            background: "transparent",
+            background: "rgba(255,255,255,0.96)",
+            border: "1px solid rgba(15,35,75,0.08)",
+            borderRadius: 3,
+            px: { xs: 0.75, sm: 1.25 },
+            py: 0.75,
+            boxShadow: "0 12px 32px rgba(17,35,75,0.16)",
             zIndex: 22,
+            "@media (min-width: 900px) and (max-height: 900px)": {
+              minHeight: 58,
+              py: 0.25,
+              gap: 0.25,
+            },
           }}
         >
           {/* Prev button */}
@@ -1354,10 +1897,29 @@ const WishCard = (props: wishCardType) => {
             onClick={() => handleSlideChange("left")}
             sx={{
               zIndex: 100,
+              width: 36,
+              height: 48,
+              flexShrink: 0,
+              borderRadius: 1.5,
+              color: "#122146",
+              "@media (min-width: 900px) and (max-height: 900px)": {
+                width: 18,
+                height: 24,
+                minWidth: 18,
+                minHeight: 24,
+                p: 0,
+              },
             }}
             aria-label="scroll thumbnails left"
           >
-            <ArrowBackIos sx={{ color: "#212121" }} />
+            <ArrowBackIos
+              sx={{
+                color: "#212121",
+                "@media (min-width: 900px) and (max-height: 900px)": {
+                  fontSize: 12,
+                },
+              }}
+            />
           </IconButton>
 
           {/* Thumbnails container */}
@@ -1373,40 +1935,92 @@ const WishCard = (props: wishCardType) => {
               cursor: isThumbDragging.current ? "grabbing" : "grab",
               userSelect: "none",
               width: "auto",
+              maxWidth: "calc(100vw - 128px)",
+              alignItems: "stretch",
+              "@media (min-width: 900px) and (max-height: 900px)": {
+                maxWidth: "calc(100vw - 76px)",
+                gap: 0.5,
+              },
             }}
             onMouseDown={onThumbMouseDown}
             onMouseLeave={onThumbMouseLeave}
             onMouseUp={onThumbMouseUp}
             onMouseMove={onThumbMouseMove}
           >
-            {slides.map((e, index) => (
+            {slides.map((_, index) => (
               <Box
                 key={index}
                 onClick={() => scrollToSlide(index)}
                 sx={{
-                  width: { md: 70, sm: 70, xs: 60 },
-                  height: { md: 80, sm: 80, xs: 60 },
-                  bgcolor: "#ccc",
-                  color: "#212121",
-                  // color: index === activeIndex ? "white" : "black",
-                  // borderRadius: 1,
+                  width: { md: 78, sm: 74, xs: 66 },
+                  height: { md: 84, sm: 80, xs: 72 },
+                  p: 0.5,
+                  bgcolor: "#fff",
+                  color: "#182746",
                   cursor: "pointer",
                   border:
                     index === activeIndex
-                      ? "2px solid #1976d2"
-                      : "2px solid transparent",
-                  opacity: index === activeIndex ? 1 : 0.6,
-                  transition: "all 0.3s ease",
+                      ? "2px solid #0878ff"
+                      : "1px solid rgba(20,40,80,0.08)",
+                  opacity: index === activeIndex ? 1 : 0.78,
+                  transition: "border-color 0.18s ease, opacity 0.18s ease, transform 0.18s ease",
                   flexShrink: 0,
                   display: "flex",
-                  justifyContent: "center",
-                  alignItems: "center",
+                  flexDirection: "column",
+                  gap: 0.5,
+                  justifyContent: "space-between",
+                  alignItems: "stretch",
                   userSelect: "none",
-                  fontSize: "15px",
-                  borderRadius: 2
+                  fontSize: "11px",
+                  fontWeight: 700,
+                  borderRadius: 1.5,
+                  "&:hover": { opacity: 1, transform: "translateY(-2px)" },
+                  "@media (min-width: 900px) and (max-height: 900px)": {
+                    width: 39,
+                    height: 42,
+                    p: 0.15,
+                    gap: 0.15,
+                    fontSize: "6px",
+                  },
                 }}
               >
-                {e.label}
+                <Box
+                  sx={{
+                    flex: 1,
+                    minHeight: 0,
+                    display: "flex",
+                    justifyContent: "center",
+                    alignItems: "center",
+                    bgcolor: index === activeIndex ? "#eef5ff" : "#f1f3f8",
+                    borderRadius: 0.75,
+                    color: index === activeIndex ? "#0878ff" : "#aeb8ca",
+                    "@media (min-width: 900px) and (max-height: 900px)": {
+                      borderRadius: 0.5,
+                    },
+                  }}
+                >
+                  <CollectionsOutlined
+                    sx={{
+                      fontSize: 24,
+                      "@media (min-width: 900px) and (max-height: 900px)": {
+                        fontSize: 12,
+                      },
+                    }}
+                  />
+                </Box>
+                <Typography
+                  component="span"
+                  sx={{
+                    fontSize: "10px",
+                    lineHeight: 1,
+                    textAlign: "center",
+                    "@media (min-width: 900px) and (max-height: 900px)": {
+                      fontSize: "7px",
+                    },
+                  }}
+                >
+                  Slide {index + 1}
+                </Typography>
               </Box>
             ))}
           </Box>
@@ -1416,10 +2030,29 @@ const WishCard = (props: wishCardType) => {
             onClick={() => handleSlideChange("right")}
             sx={{
               zIndex: 10,
+              width: 36,
+              height: 48,
+              flexShrink: 0,
+              borderRadius: 1.5,
+              color: "#122146",
+              "@media (min-width: 900px) and (max-height: 900px)": {
+                width: 18,
+                height: 24,
+                minWidth: 18,
+                minHeight: 24,
+                p: 0,
+              },
             }}
             aria-label="scroll thumbnails right"
           >
-            <ArrowForwardIos sx={{ color: "#212121" }} />
+            <ArrowForwardIos
+              sx={{
+                color: "#212121",
+                "@media (min-width: 900px) and (max-height: 900px)": {
+                  fontSize: 12,
+                },
+              }}
+            />
           </IconButton>
         </Box>
 
@@ -1458,14 +2091,33 @@ const editingButtonStyle = {
   },
 };
 
+const adminToolbarButtonStyle = {
+  width: "100%",
+  minWidth: 0,
+  minHeight: 52,
+  px: 0.25,
+  py: 0.5,
+  gap: "3px",
+  borderRadius: 1.5,
+  color: "#f6f8ff",
+  fontSize: "10px",
+  lineHeight: 1.1,
+  flexDirection: "column",
+  flexShrink: 0,
+  whiteSpace: "normal",
+  textAlign: "center",
+  "& .MuiSvgIcon-root": { fontSize: 23 },
+  "&:hover": { color: "#fff", bgcolor: "rgba(255,255,255,0.12)" },
+  "&:focus-visible": { outline: "2px solid #6ab5ff", outlineOffset: 1 },
+};
+
 const toolbarContainerStyle = {
   position: "absolute" as const,
   left: "calc(-1 * (var(--card-toolbar-w, 60px) + var(--card-toolbar-gap, 12px)))",
-  top: "50%",
-  transform: "translateY(-50%)",
+  top: "8px",
   width: "var(--card-toolbar-w, 60px)",
-  height: "calc(var(--card-slide-display-h, 700px) - 16px)",
-  maxHeight: "calc(var(--card-slide-display-h, 700px) - 16px)",
+  height: "min(640px, calc(100vh - 120px))",
+  maxHeight: "calc(100vh - 120px)",
   bgcolor: "white",
   borderRadius: "6px",
   p: 0.75,
@@ -1474,6 +2126,7 @@ const toolbarContainerStyle = {
   gap: "8px",
   boxShadow: 3,
   overflowY: "auto",
+  overscrollBehaviorY: "contain",
   zIndex: 20,
   "@media (max-height: 760px)": {
     p: 0.5,
@@ -1490,4 +2143,27 @@ const toolbarContainerStyle = {
     backgroundColor: COLORS.primary,
     borderRadius: "20px",
   },
+};
+
+const adminToolbarContainerStyle = {
+  position: "fixed" as const,
+  left: "268px",
+  top: "50%",
+  transform: "translateY(-50%)",
+  width: "clamp(72px, 6vw, 88px)",
+  height: "min(660px, calc(100vh - 32px))",
+  maxHeight: "calc(100vh - 32px)",
+  bgcolor: "#0d1b3d",
+  color: "#f6f8ff",
+  borderRadius: "14px",
+  p: 1,
+  display: "flex",
+  flexDirection: "column",
+  gap: "4px",
+  boxShadow: "0 12px 30px rgba(8,19,48,0.28)",
+  overflowY: "auto",
+  overscrollBehaviorY: "contain",
+  scrollbarWidth: "none",
+  "&::-webkit-scrollbar": { display: "none" },
+  zIndex: 30,
 };

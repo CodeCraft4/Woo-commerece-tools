@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Box, Typography, IconButton, List, ListItem } from "@mui/material";
 import {
   ControlPoint,
@@ -14,6 +14,9 @@ import { useAuth } from "../../../context/AuthContext";
 import { COLORS } from "../../../constant/color";
 import toast from "react-hot-toast";
 import { useSlide1 } from "../../../context/Slide1Context";
+import { getMediaContentType } from "../../../lib/mediaContentType";
+import useObjectUrl from "../../../hooks/useObjectUrl";
+import { normalizeStoredVideos, type StoredVideo } from "../../../lib/mediaVideos";
 
 interface Video1PopupProps {
   onClose: () => void;
@@ -41,15 +44,21 @@ const Video1Popup = ({ onClose, activeIndex }: Video1PopupProps) => {
 
   const { user } = useAuth();
   const generateId = () => Date.now() + Math.random();
+  const videoPreviewUrl = useObjectUrl(
+    video1?.[0],
+    video1?.[0] ? getMediaContentType(video1[0], "video/mp4") : undefined
+  );
 
   // ✅ Handle multiple video files
   const handleVideoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files) return;
+    const input = e.currentTarget;
+    const files = Array.from(input.files ?? []);
+    input.value = "";
+    if (files.length === 0) return;
 
     setFileError(null);
 
-    const validFiles: any = Array.from(files).filter((file) => {
+    const validFiles = files.filter((file) => {
       const fileSizeMB = file.size / (1024 * 1024);
       if (fileSizeMB > 50) {
         setFileError(`❌ ${file.name.slice(0, 20)} is too large (max 50MB).`);
@@ -63,7 +72,11 @@ const Video1Popup = ({ onClose, activeIndex }: Video1PopupProps) => {
   };
 
   // ✅ Save video URL to the user's "video" array in DB
-  const saveVideoUrlToDB = async (videoId: string, videoUrl: string) => {
+  const saveVideoUrlToDB = async (
+    videoId: string,
+    videoUrl: string,
+    file: File
+  ) => {
     if (!user?.id) {
       console.error("❌ No authenticated user found");
       return;
@@ -83,7 +96,13 @@ const Video1Popup = ({ onClose, activeIndex }: Video1PopupProps) => {
         return;
       }
 
-      const newVideo = { id: videoId, url: videoUrl };
+      const newVideo = {
+        id: videoId,
+        url: videoUrl,
+        name: file.name,
+        size: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
+        duration: `${Math.floor(duration1 ?? 0)}s`,
+      };
       const updatedVideos = userData?.video
         ? [...userData.video, newVideo]
         : [newVideo];
@@ -127,18 +146,19 @@ const Video1Popup = ({ onClose, activeIndex }: Video1PopupProps) => {
           .upload(filePath, file, {
             cacheControl: "3600",
             upsert: true,
+            contentType: getMediaContentType(file, "video/mp4"),
           });
 
         if (uploadError) {
           console.error("Upload error:", uploadError);
-          continue;
+          throw uploadError;
         }
 
         const { data: publicData } = supabase.storage
           .from("media")
           .getPublicUrl(filePath);
 
-        await saveVideoUrlToDB(videoId, publicData.publicUrl);
+        await saveVideoUrlToDB(videoId, publicData.publicUrl, file);
 
         // Update qrPosition with the new video URL
         setQrPosition1((prev) => ({
@@ -159,6 +179,7 @@ const Video1Popup = ({ onClose, activeIndex }: Video1PopupProps) => {
       // onClose();
     } catch (err) {
       console.error("Error uploading videos:", err);
+      toast.error(err instanceof Error ? err.message : "Video upload failed. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -168,12 +189,10 @@ const Video1Popup = ({ onClose, activeIndex }: Video1PopupProps) => {
     setVideo1(null);
   };
 
-  const [userVideos, setUserVideos] = useState<{ id: string; url: string }[]>(
-    []
-  );
+  const [userVideos, setUserVideos] = useState<StoredVideo[]>([]);
 
   // ✅ Fetch user videos
-  const fetchUserVideos = async () => {
+  const fetchUserVideos = useCallback(async () => {
     if (!user?.id) return;
     console.log("🎯 Fetching videos for user:", user.id);
 
@@ -188,13 +207,8 @@ const Video1Popup = ({ onClose, activeIndex }: Video1PopupProps) => {
       return;
     }
 
-    if (data?.video) {
-      console.log("✅ Fetched user videos:", data.video);
-      setUserVideos(data.video);
-    } else {
-      console.log("⚠️ No videos found for user.");
-    }
-  };
+    setUserVideos(normalizeStoredVideos(data?.video));
+  }, [user?.id]);
 
   useEffect(() => {
     if (!user) return;
@@ -208,7 +222,7 @@ const Video1Popup = ({ onClose, activeIndex }: Video1PopupProps) => {
     };
 
     loadVideos();
-  }, [user, selectedVideoUrl1]);
+  }, [user, fetchUserVideos, selectedVideoUrl1]);
 
   // Delete....
   const handleDeleteVideo = async (videoId: string) => {
@@ -220,9 +234,15 @@ const Video1Popup = ({ onClose, activeIndex }: Video1PopupProps) => {
       .eq("auth_id", user.id)
       .single();
 
-    if (!userData?.video) return;
+    if (!Array.isArray(userData?.video)) return;
 
-    const updated = userData.video.filter((v: any) => v.id !== videoId);
+    const updated = userData.video.filter(
+      (v: unknown) =>
+        !v ||
+        typeof v !== "object" ||
+        !("id" in v) ||
+        String(v.id) !== videoId
+    );
 
     const { error } = await supabase
       .from("Users")
@@ -230,7 +250,7 @@ const Video1Popup = ({ onClose, activeIndex }: Video1PopupProps) => {
       .eq("auth_id", user.id);
 
     if (!error) {
-      setUserVideos(updated);
+      setUserVideos(normalizeStoredVideos(updated));
       toast.success("✅ Video deleted successfully");
     }
   };
@@ -537,11 +557,12 @@ const Video1Popup = ({ onClose, activeIndex }: Video1PopupProps) => {
             </>
           )}
 
-          {video1 && (
+          {video1 && videoPreviewUrl && (
             <Box sx={{ width: "100%", height: "200px", position: "relative" }}>
               <video
-                src={URL.createObjectURL(video1[0])}
+                src={videoPreviewUrl}
                 controls
+                preload="metadata"
                 autoPlay={false}
                 onLoadedMetadata={(e) => setDuration1(e.currentTarget.duration)}
                 style={{

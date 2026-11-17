@@ -67,8 +67,8 @@ export function useAlignGuides(
   containerRef: RefObject<HTMLElement | null>,
   options?: Options
 ) {
-  const threshold = options?.threshold ?? 4;
   const scale = options?.scale ?? 1;
+  const threshold = (options?.threshold ?? 4) / Math.max(0.0001, scale);
   const [active, setActive] = useState(false);
   const [guides, setGuides] = useState<AlignGuides>({
     showV: false,

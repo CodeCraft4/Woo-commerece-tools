@@ -1,5 +1,5 @@
 // VideoPopup.tsx
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Box, Typography, IconButton, List, ListItem } from "@mui/material";
 import {
   ControlPoint,
@@ -16,6 +16,9 @@ import { useSlide2 } from "../../../context/Slide2Context";
 import toast from "react-hot-toast";
 import { COLORS } from "../../../constant/color";
 import { handleAutoDeletedVideo } from "../../../lib/lib";
+import { getMediaContentType } from "../../../lib/mediaContentType";
+import useObjectUrl from "../../../hooks/useObjectUrl";
+import { normalizeStoredVideos, type StoredVideo } from "../../../lib/mediaVideos";
 
 interface VideoPopupProps {
   onClose: () => void;
@@ -40,18 +43,24 @@ const VideoPopup = ({ onClose, activeIndex }: VideoPopupProps) => {
   const [loading, setLoading] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const [isDeleteMedia, setIsDeleteMedia] = useState('')
+  const videoPreviewUrl = useObjectUrl(
+    video?.[0],
+    video?.[0] ? getMediaContentType(video[0], "video/mp4") : undefined
+  );
 
   const { user } = useAuth();
   const generateId = () => Date.now() + Math.random();
 
   // Handle multiple video files
   const handleVideoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files) return;
+    const input = e.currentTarget;
+    const files = Array.from(input.files ?? []);
+    input.value = "";
+    if (files.length === 0) return;
 
     setFileError(null);
 
-    const validFiles: any = Array.from(files).filter((file) => {
+    const validFiles = files.filter((file) => {
       const fileSizeMB = file.size / (1024 * 1024);
       if (fileSizeMB > 50) {
         setFileError(`Error: ${file.name.slice(0, 20)} is too large (max 50MB).`);
@@ -118,6 +127,7 @@ const VideoPopup = ({ onClose, activeIndex }: VideoPopupProps) => {
           .upload(filePath, file, {
             cacheControl: "3600",
             upsert: true,
+            contentType: getMediaContentType(file, "video/mp4"),
             metadata: {
               user_id: user?.id,
               created_at: new Date().toISOString(),
@@ -126,7 +136,7 @@ const VideoPopup = ({ onClose, activeIndex }: VideoPopupProps) => {
 
         if (uploadError) {
           console.error("Upload error:", uploadError);
-          continue;
+          throw uploadError;
         }
 
         const { data: publicData } = supabase.storage
@@ -161,6 +171,7 @@ const VideoPopup = ({ onClose, activeIndex }: VideoPopupProps) => {
       setUpload(true);
     } catch (err) {
       console.error("Error uploading videos:", err);
+      toast.error(err instanceof Error ? err.message : "Video upload failed. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -171,14 +182,12 @@ const VideoPopup = ({ onClose, activeIndex }: VideoPopupProps) => {
     setVideo(null);
   };
 
-  const [userVideos, setUserVideos] = useState<{ id: string; url: string }[]>(
-    []
-  );
+  const [userVideos, setUserVideos] = useState<StoredVideo[]>([]);
 
 
   // ------------------------------------changes-----------------------------------
   // Fetch user videos
-  const fetchUserVideos = async () => {
+  const fetchUserVideos = useCallback(async () => {
     if (!user?.id) return;
     const { data, error } = await supabase
       .from("Users")
@@ -191,13 +200,8 @@ const VideoPopup = ({ onClose, activeIndex }: VideoPopupProps) => {
       return;
     }
 
-    if (data?.video) {
-      console.log("Fetched user videos:", data.video);
-      setUserVideos(data.video);
-    } else {
-      console.log("No videos found for user.");
-    }
-  };
+    setUserVideos(normalizeStoredVideos(data?.video));
+  }, [user?.id]);
 
   useEffect(() => {
     if (!user) return;
@@ -211,7 +215,7 @@ const VideoPopup = ({ onClose, activeIndex }: VideoPopupProps) => {
     };
 
     loadVideos();
-  }, [user, selectedVideoUrl]);
+  }, [user, fetchUserVideos, selectedVideoUrl]);
 
 
   // --------------------Chanages------------------------------------
@@ -225,9 +229,15 @@ const VideoPopup = ({ onClose, activeIndex }: VideoPopupProps) => {
       .eq("auth_id", user.id)
       .single();
 
-    if (!userData?.video) return;
+    if (!Array.isArray(userData?.video)) return;
 
-    const updated = userData.video.filter((v: any) => v.id !== videoId);
+    const updated = userData.video.filter(
+      (v: unknown) =>
+        !v ||
+        typeof v !== "object" ||
+        !("id" in v) ||
+        String(v.id) !== videoId
+    );
 
     const { error } = await supabase
       .from("Users")
@@ -235,7 +245,7 @@ const VideoPopup = ({ onClose, activeIndex }: VideoPopupProps) => {
       .eq("auth_id", user.id);
 
     if (!error) {
-      setUserVideos(updated);
+      setUserVideos(normalizeStoredVideos(updated));
       toast.success("Video deleted successfully");
     }
   };
@@ -459,7 +469,9 @@ const VideoPopup = ({ onClose, activeIndex }: VideoPopupProps) => {
                           {/* Video Info */}
                           <Box sx={{ flex: 1 }}>
                             <Typography sx={{ fontWeight: 600, color: "#333" }}>
-                              {v.name.slice(0, 15)}
+                              {typeof v.name === "string"
+                                ? v.name.slice(0, 15)
+                                : "Uploaded video"}
                             </Typography>
                             <Typography sx={{ fontSize: "13px", color: "#575656ff" }}>
                               Duration: {v.duration || "-"} &nbsp; | &nbsp; Size: {v.size || "-"}
@@ -490,12 +502,13 @@ const VideoPopup = ({ onClose, activeIndex }: VideoPopupProps) => {
             </>
           )}
 
-          {video && (
+          {video && videoPreviewUrl && (
             <Box sx={{ width: "100%", height: { md: "500px", sm: "200px", xs: 300 }, position: "relative", overflowY: 'auto', }}>
               <Box
                 component={'video'}
-                src={URL.createObjectURL(video[0])}
+                src={videoPreviewUrl}
                 controls
+                preload="metadata"
                 autoPlay={false}
                 onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
                 sx={{

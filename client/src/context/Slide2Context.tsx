@@ -58,6 +58,7 @@ interface TextElement {
 
 interface DraggableImage {
   id: string | any;
+  groupId?: string;
   src: string;
   originalSrc?: string | any;
   x: number;
@@ -67,6 +68,7 @@ interface DraggableImage {
   rotation: number;
   zIndex?: number;
   filter?: string;
+  locked?: boolean;
   shapePath?: string | null;
 }
 
@@ -511,6 +513,18 @@ export const Slide2Provider: React.FC<{ children: React.ReactNode }> = ({
   const resetSlide2State = () => {
     // 🧹 Clear persisted local storage
     clearSlide2LocalData();
+
+    setBgColor2(null);
+    setBgImage2(null);
+    setBgRect2({ x: 40, y: 40, width: 300, height: 400 });
+    setBgEdit2(false);
+    setBgLocked2(false);
+    setCanEditBg2(true);
+    setCanEditImages2(true);
+    setCanEditStickers2(true);
+    setLayout2(null);
+    setSelectedShapePath2(null);
+    setSelectedShapeImageId2(null);
 
     // Base states
     setActiveIndex(0);

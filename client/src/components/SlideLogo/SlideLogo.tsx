@@ -15,6 +15,8 @@ import {
 } from "@mui/icons-material";
 import QrGenerator from "../QR-code/Qrcode";
 import { Rnd } from "react-rnd";
+import RotatedSelectionRnd from "../RotatedSelectionRnd/RotatedSelectionRnd";
+import { moveImageGroup, resizeImageGroup } from "../../lib/editorImageGroups";
 import { COLORS } from "../../constant/color";
 import { motion } from "framer-motion";
 import { useSlide4 } from "../../context/Slide4Context";
@@ -29,9 +31,9 @@ import { useAlignGuides } from "../../hooks/useAlignGuides";
 
 type RndProps = ComponentProps<typeof Rnd>;
 const CanvasScaleContext = createContext(1);
-const ScaledRnd = (props: RndProps) => {
+const ScaledRnd = ({ controllerRotation = 0, ...props }: RndProps & { controllerRotation?: number }) => {
   const scale = useContext(CanvasScaleContext);
-  return <Rnd {...props} scale={props.scale ?? scale} />;
+  return <RotatedSelectionRnd {...props} controllerRotation={controllerRotation} scale={props.scale ?? scale} />;
 };
 
 const focusEditableTextFromTarget = (target: EventTarget | null) => {
@@ -357,7 +359,11 @@ const SlideLogo = ({
       <Box sx={{ display: "flex", width: "100%", gap: "5px", position: "relative" }}>
         {activeIndex === 3 && rightBox ? (
           isAdminEditor ? (
-            <AdminSlide4Canvas addTextRight={addTextRight} isAdminEditor={isAdminEditor} />
+            <AdminSlide4Canvas
+              addTextRight={addTextRight}
+              isAdminEditor={isAdminEditor}
+              canvasScale={rndScale}
+            />
           ) : (
             <UserSlide4Preview />
           )
@@ -942,10 +948,13 @@ export const UserSlide4Preview = () => {
 const AdminSlide4Canvas = ({
   addTextRight,
   isAdminEditor,
+  canvasScale,
 }: {
   addTextRight?: number;
   isAdminEditor?: boolean;
+  canvasScale?: number;
 }) => {
+  const rndScale = canvasScale && canvasScale > 0 ? canvasScale : 1;
   const {
     images4,
     selectedImg4,
@@ -1192,7 +1201,7 @@ const AdminSlide4Canvas = ({
     setLayout4?.(applyTemplateLayout4(slide4Template, norm));
   }, [isAdminEditor, draftSlide4, slide4Template]);
   const rightBoxRef = useRef<HTMLDivElement>(null);
-  const align = useAlignGuides(rightBoxRef);
+  const align = useAlignGuides(rightBoxRef, { scale: rndScale });
   const alignItems = useMemo(() => {
     const items: { id: string; x: number; y: number; w: number; h: number }[] = [];
     const push = (id: string, x?: number, y?: number, w?: number, h?: number) => {
@@ -1230,6 +1239,10 @@ const AdminSlide4Canvas = ({
 
   /* init draggable images */
   useEffect(() => {
+    const isCanvasDuplicate = (img: any) =>
+      typeof img.id === "string" &&
+      (img.id.startsWith("img-dup-") || img.id.startsWith("img-duplicate-"));
+
     if (images4.length > 0) {
       setDraggableImages4((prev: any[]) => {
         const existingIds = prev.map((img: any) => img.id);
@@ -1244,12 +1257,16 @@ const AdminSlide4Canvas = ({
             height: 150,
             rotation: 0,
           }));
-        const stillValid = prev.filter((img: any) => images4.some((incoming) => incoming.id === img.id));
+        const stillValid = prev.filter((img: any) =>
+          isCanvasDuplicate(img) || images4.some((incoming) => incoming.id === img.id)
+        );
         const next = [...stillValid, ...newOnes];
         return mergePreservePdf(prev, next);
       });
     } else {
-      setDraggableImages4((prev: any[]) => mergePreservePdf(prev, []));
+      setDraggableImages4((prev: any[]) =>
+        mergePreservePdf(prev, prev.filter(isCanvasDuplicate))
+      );
     }
   }, [images4, setDraggableImages4]);
 
@@ -1387,38 +1404,37 @@ const AdminSlide4Canvas = ({
     }
   }, [currentSelection]);
 
-  const normalizeZ = (arr: any[]) =>
-    [...arr].sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0)).map((item, i) => ({ ...item, zIndex: i + 1 }));
-  const swapZ = (arr: any[], idA: any, idB: any) => {
-    const next = arr.map((o) => ({ ...o }));
-    const a = next.find((x) => x.id === idA);
-    const b = next.find((x) => x.id === idB);
-    if (!a || !b) return arr;
-    const tmp = a.zIndex ?? 1;
-    a.zIndex = b.zIndex ?? 1;
-    b.zIndex = tmp;
-    return next;
+  const moveLayer = (selection: any, destination: "front" | "back") => {
+    const target =
+      selection && typeof selection === "object" && "type" in selection
+        ? selection
+        : { type: "image", id: selection };
+    const layers = [
+      ...textElements4.map((item: any) => ({ ...item, type: "text" })),
+      ...draggableImages4.map((item: any) => ({ ...item, type: "image" })),
+    ].sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
+    const targetIndex = layers.findIndex(
+      (item) => item.type === target.type && String(item.id) === String(target.id),
+    );
+    if (targetIndex < 0 || layers[targetIndex].locked) return;
+
+    const [selectedLayer] = layers.splice(targetIndex, 1);
+    if (destination === "front") layers.push(selectedLayer);
+    else layers.unshift(selectedLayer);
+
+    const zIndexes = new Map(
+      layers.map((item, index) => [`${item.type}:${String(item.id)}`, index + 1]),
+    );
+    setTextElements4((prev: any[]) =>
+      prev.map((item) => ({ ...item, zIndex: zIndexes.get(`text:${String(item.id)}`) ?? item.zIndex })),
+    );
+    setDraggableImages4((prev: any[]) =>
+      prev.map((item) => ({ ...item, zIndex: zIndexes.get(`image:${String(item.id)}`) ?? item.zIndex })),
+    );
   };
-  const layerUp = (id: any) => {
-    setDraggableImages4((prev) => {
-      const withZ = normalizeZ(prev);
-      const me = withZ.find((x) => x.id === id);
-      if (!me) return prev;
-      const higher = withZ.filter((x) => (x.zIndex ?? 0) > (me.zIndex ?? 0)).sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))[0];
-      if (!higher) return prev;
-      return swapZ(withZ, me.id, higher.id);
-    });
-  };
-  const layerDown = (id: any) => {
-    setDraggableImages4((prev) => {
-      const withZ = normalizeZ(prev);
-      const me = withZ.find((x) => x.id === id);
-      if (!me) return prev;
-      const lower = withZ.filter((x) => (x.zIndex ?? 0) < (me.zIndex ?? 0)).sort((a, b) => (b.zIndex ?? 0) - (a.zIndex ?? 0))[0];
-      if (!lower) return prev;
-      return swapZ(withZ, me.id, lower.id);
-    });
-  };
+
+  const layerUp = (selection: any) => moveLayer(selection, "front");
+  const layerDown = (selection: any) => moveLayer(selection, "back");
 
 
 
@@ -1688,6 +1704,13 @@ const AdminSlide4Canvas = ({
           return (
             <ScaledRnd
               key={textElement.id}
+              className={`admin-editor-object${selectedTextId4 === textElement.id ? " admin-editor-object-active" : ""}`}
+              controllerRotation={textElement.rotation || 0}
+              onClick={() => {
+                setSelectedTextId4(textElement.id);
+                setSelectedShapeImageId4(null);
+                setSelectedStickerIndex2(null);
+              }}
               cancel={textElement.isEditing ? ".no-drag, .text-edit" : ".no-drag"}
               enableUserSelectHack={false}
               enableResizing={{ bottomRight: true }}
@@ -2001,6 +2024,9 @@ const AdminSlide4Canvas = ({
           return (
             <ScaledRnd
               key={id}
+              className={`admin-editor-object${isSelected ? " admin-editor-object-active" : ""}`}
+              data-admin-editor-image-id={String(id)}
+              controllerRotation={rotation}
               size={{ width, height }}
               position={{ x, y }}
               bounds="parent"
@@ -2014,7 +2040,7 @@ const AdminSlide4Canvas = ({
                 const snap = align.onDrag(d.x, d.y, width, height, alignItems, `img:${id}`);
                 if (snap.snappedX || snap.snappedY) {
                   setDraggableImages4((prev) =>
-                    prev.map((img) => (img.id === id ? { ...img, x: snap.x, y: snap.y } : img))
+                    moveImageGroup(prev, id, snap.x, snap.y)
                   );
                 }
               }}
@@ -2022,7 +2048,7 @@ const AdminSlide4Canvas = ({
                 if (isLocked) return;
                 const snap = align.onDrag(d.x, d.y, width, height, alignItems, `img:${id}`);
                 setDraggableImages4((prev) =>
-                  prev.map((img) => (img.id === id ? { ...img, x: snap.x, y: snap.y } : img))
+                  moveImageGroup(prev, id, snap.x, snap.y)
                 );
                 align.onDragStop();
               }}
@@ -2031,7 +2057,7 @@ const AdminSlide4Canvas = ({
                 const newWidth = parseInt(ref.style.width);
                 const newHeight = parseInt(ref.style.height);
                 setDraggableImages4((prev) =>
-                  prev.map((img) => (img.id === id ? { ...img, width: newWidth, height: newHeight, x: position.x, y: position.y } : img))
+                  resizeImageGroup(prev, id, newWidth, newHeight, position.x, position.y)
                 );
               }}
               style={{
@@ -2039,10 +2065,14 @@ const AdminSlide4Canvas = ({
                 boxSizing: "border-box",
                 borderRadius: 8,
                 touchAction: "none",
-                outline: isSelected ? "2px solid #1976d2" : "none",
+                outline: "none",
                 opacity: isLocked ? 0.9 : 1,
               }}
-              onClick={() => setSelectedShapeImageId4(id)}
+              onClick={() => {
+                setSelectedShapeImageId4(id);
+                setSelectedTextId4(null);
+                setSelectedStickerIndex2(null);
+              }}
               resizeHandleStyles={{
                 bottomRight: {
                   width: isMobile ? "20px" : "10px",
@@ -2232,7 +2262,8 @@ const AdminSlide4Canvas = ({
                     }}
                     sx={{
                       position: "absolute",
-                      top: -25,
+                      top: isAdminEditor ? undefined : -25,
+                      bottom: isAdminEditor ? -25 : undefined,
                       right: -5,
                       bgcolor: "black",
                       color: "white",
@@ -2544,6 +2575,13 @@ const AdminSlide4Canvas = ({
         return (
           <ScaledRnd
             key={sticker.id || index}
+            className={`admin-editor-object${isSelected ? " admin-editor-object-active" : ""}`}
+            controllerRotation={sticker.rotation || 0}
+            onClick={() => {
+              setSelectedStickerIndex2(index);
+              setSelectedTextId4(null);
+              setSelectedShapeImageId4(null);
+            }}
             size={{ width: sticker.width, height: sticker.height }}
             position={{ x: sticker.x, y: sticker.y }}
             bounds="parent"
@@ -2596,7 +2634,7 @@ const AdminSlide4Canvas = ({
                 cursor: "se-resize",
               },
             }}
-            style={{ zIndex: sticker.zIndex, position: "absolute", touchAction: "none", outline: isSelected ? "2px solid #1976d2" : "none", opacity: isLocked ? 0.9 : 1 }}
+            style={{ zIndex: sticker.zIndex, position: "absolute", touchAction: "none", outline: "none", opacity: isLocked ? 0.9 : 1 }}
           >
             <Box sx={{ position: "relative", width: "100%", height: "100%" }}>
               <Box
@@ -2624,7 +2662,12 @@ const AdminSlide4Canvas = ({
                   }}
                   sx={{
                     position: "absolute",
-                    top: -8,
+                    top: isAdminEditor ? undefined : -8,
+                    bottom: isAdminEditor
+                      ? isMobile
+                        ? -32
+                        : -25
+                      : undefined,
                     right: -10,
                     bgcolor: "black",
                     color: "white",
@@ -2672,4 +2715,3 @@ const AdminSlide4Canvas = ({
 };
 
 export default SlideLogo;
-

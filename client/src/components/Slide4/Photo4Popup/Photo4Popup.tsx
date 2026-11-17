@@ -5,9 +5,15 @@ import { useEffect, useMemo, useState, useCallback } from "react";
 import { useAuth } from "../../../context/AuthContext";
 import { COLORS } from "../../../constant/color";
 import { handleAutoDeletedImage } from "../../../lib/lib";
+import {
+  fitPngFrame,
+  trimTransparentPng,
+  trimTransparentPngUrl,
+} from "../../../lib/trimTransparentPng";
 import { supabase } from "../../../supabase/supabase";
 import toast from "react-hot-toast";
 import { useSlide4 } from "../../../context/Slide4Context";
+import { getImageContentType } from "../../../lib/mediaContentType";
 
 interface Photo4PopupProps {
   onClose: () => void;
@@ -68,18 +74,25 @@ const Photo4Popup = ({ onClose, activeIndex, isAdminEditor = false }: Photo4Popu
 
   const uploadToSupabase = async (file: File, objectPath: string) => {
     setLoading(true);
-    const { error } = await supabase.storage.from(bucket).upload(objectPath, file, {
-      upsert: false,
-    });
-    if (error) {
-      toast.error(`Upload failed: ${error.message}`);
-      setLoading(false);
+    try {
+      const { error } = await supabase.storage.from(bucket).upload(objectPath, file, {
+        upsert: false,
+        contentType: getImageContentType(file),
+      });
+      if (error) {
+        toast.error(`Upload failed: ${error.message}`);
+        return null;
+      }
+      const publicUrl = getPublicUrl(bucket, objectPath);
+      toast.success("✅ Photo uploaded!");
+      return publicUrl;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Please try again.";
+      toast.error(`Upload failed: ${message}`);
       return null;
+    } finally {
+      setLoading(false);
     }
-    const publicUrl = getPublicUrl(bucket, objectPath);
-    setLoading(false);
-    toast.success("✅ Photo uploaded!");
-    return publicUrl;
   };
 
   const saveUserImageUrlToDB = async (imageId: string, imageUrl: string) => {
@@ -116,30 +129,51 @@ const Photo4Popup = ({ onClose, activeIndex, isAdminEditor = false }: Photo4Popu
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
+    const input = e.currentTarget;
+    const files = Array.from(input.files || []);
+    input.value = "";
     if (files.length === 0) return;
 
     for (const file of files) {
+      let uploadFile = file;
+      let dimensions: { width: number; height: number } | undefined;
+      try {
+        if (file.type === "image/png" || /\.png$/i.test(file.name)) {
+          const trimmed = await trimTransparentPng(file);
+          uploadFile = trimmed.file;
+          dimensions = { width: trimmed.width, height: trimmed.height };
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Could not process PNG image.";
+        toast.error(`Image processing failed: ${message}`);
+        continue;
+      }
+
       const fileExt = file.name.split(".").pop() || "jpg";
       const imageId = generateId();
       const objectFileName = `${imageId}.${fileExt}`;
       const objectPath = pathForUpload(objectFileName);
 
-      const url = await uploadToSupabase(file, objectPath);
+      let url: string | null;
+      try {
+        url = await uploadToSupabase(uploadFile, objectPath);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Please try again.";
+        toast.error(`Image upload failed: ${message}`);
+        continue;
+      }
       if (!url) continue;
 
       if (isAdminEditor) {
         // Admin: do not persist URL in DB
-        setImages4((prev: any[]) => [...prev, { id: imageId, src: url, fileName: objectPath }]);
+        setImages4((prev: any[]) => [...prev, { id: imageId, src: url, fileName: objectPath, ...dimensions }]);
       } else {
-        setImages4((prev: any[]) => [...prev, { id: imageId, src: url, fileName: objectPath }]);
+        setImages4((prev: any[]) => [...prev, { id: imageId, src: url, fileName: objectPath, ...dimensions }]);
         await saveUserImageUrlToDB(imageId, url);
         // Optional auto-delete (adjust TTL)
         handleAutoDeletedImage(user?.id, imageId, objectPath, fetchImages, 7 * 24 * 60 * 60 * 1000);
       }
     }
-
-    e.target.value = "";
   };
 
   const handleDelete = async (id: any) => {
@@ -212,6 +246,73 @@ const Photo4Popup = ({ onClose, activeIndex, isAdminEditor = false }: Photo4Popu
     setDraggableImages4((prev) =>
       prev.map((img) => (img.id === activeFilterImageId4 ? { ...img, filter: filterCss } : img))
     );
+  };
+
+  const handleSelectImage = async (id: number, src: string) => {
+    const image = images4.find((item: any) => item.id === id) as any;
+    const isSelected = selectedImg4?.includes(id);
+    let imageSrc = src;
+    let imageWidth = image?.width as number | undefined;
+    let imageHeight = image?.height as number | undefined;
+
+    if (!isSelected && (!imageWidth || !imageHeight)) {
+      try {
+        const trimmed = await trimTransparentPngUrl(src, image?.fileName);
+        if (trimmed) {
+          imageSrc = trimmed.src;
+          imageWidth = trimmed.width;
+          imageHeight = trimmed.height;
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Could not process PNG image.";
+        toast.error(`Image processing failed: ${message}`);
+        return;
+      }
+    }
+
+    const initialSize =
+      imageWidth && imageHeight ? fitPngFrame(imageWidth, imageHeight) : null;
+    setSelectedImage4((prev: any) => {
+      const alreadySelected = prev.includes(id);
+      if (!alreadySelected) setActiveFilterImageId4(id);
+      setDraggableImages4((imgs: any[]) => {
+        const maxZIndex = Math.max(0, ...imgs.map((item) => item.zIndex || 0));
+        const existing = imgs.find((item) => item.id === id);
+        if (!existing) {
+          return [
+            ...imgs,
+            {
+              id,
+              src: imageSrc,
+              x: 50,
+              y: 50,
+              ...(initialSize ?? { width: 150, height: 150 }),
+              rotation: 0,
+              zIndex: maxZIndex + 1,
+              contentSized: Boolean(initialSize),
+            },
+          ];
+        }
+        return imgs.map((img) =>
+          img.id === id
+            ? {
+                ...img,
+                src: imageSrc,
+                ...(!img.contentSized && initialSize
+                  ? {
+                      ...initialSize,
+                      x: img.x + (img.width - initialSize.width) / 2,
+                      y: img.y + (img.height - initialSize.height) / 2,
+                      contentSized: true,
+                    }
+                  : {}),
+                zIndex: !alreadySelected ? maxZIndex + 1 : img.zIndex,
+              }
+            : img
+        );
+      });
+      return alreadySelected ? prev.filter((item: any) => item !== id) : [...prev, id];
+    });
   };
 
   if (imageFilter4) {
@@ -291,7 +392,7 @@ const Photo4Popup = ({ onClose, activeIndex, isAdminEditor = false }: Photo4Popu
         <Box
           component="input"
           type="file"
-          accept="image/png, image/jpeg, image/heic"
+          accept="image/png, image/jpeg, image/heic, image/heif"
           sx={{
             position: "absolute",
             width: { lg: "115px", md: "115px", sm: "115px", xs: "100px" },
@@ -331,20 +432,7 @@ const Photo4Popup = ({ onClose, activeIndex, isAdminEditor = false }: Photo4Popu
         {images4.map(({ id, src }) => (
           <Box
             key={id}
-            onClick={() => {
-              setSelectedImage4((prev: any) => {
-                const isSelected = prev.includes(id);
-                if (!isSelected) setActiveFilterImageId4(id);
-                setDraggableImages4((imgs: any[]) =>
-                  imgs.map((img) =>
-                    img.id === id
-                      ? { ...img, zIndex: !isSelected ? Math.max(...imgs.map((i) => i.zIndex || 0)) + 1 : img.zIndex }
-                      : img
-                  )
-                );
-                return isSelected ? prev.filter((i: any) => i !== id) : [...prev, id];
-              });
-            }}
+            onClick={() => void handleSelectImage(id, src)}
             sx={{
               width: { lg: "115px", md: "115px", sm: "115px", xs: "95px" },
               height: { lg: "115px", md: "115px", sm: "115px", xs: "95px" },

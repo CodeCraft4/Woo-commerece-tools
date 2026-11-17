@@ -58,6 +58,7 @@ interface TextElement {
 
 interface DraggableImage {
   id: string | any;
+  groupId?: string;
   src: string;
   originalSrc?: string | any;
   x: number;
@@ -67,6 +68,7 @@ interface DraggableImage {
   rotation: number;
   zIndex?: number;
   filter?: string;
+  locked?: boolean;
   shapePath?: string | null;
 }
 

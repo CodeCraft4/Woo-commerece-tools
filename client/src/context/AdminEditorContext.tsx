@@ -13,6 +13,7 @@ type FormDataType = {
 
 export type ElementType = {
   id: string;
+  groupId?: string;
   x: number;
   y: number;
   width: number;
@@ -22,6 +23,7 @@ export type ElementType = {
 
 export type TextElementType = {
   id: string;
+  groupId?: string;
   x: number;
   y: number;
   width: number;
@@ -36,6 +38,7 @@ export type TextElementType = {
 
 export type StickerType = {
   id: string;
+  groupId?: string;
   x: number;
   y: number;
   width: number;

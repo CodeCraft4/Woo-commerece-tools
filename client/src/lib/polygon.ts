@@ -39,6 +39,7 @@ export type BgFrame = {
 
 export type UserImage = {
   id: string;
+  groupId?: string;
   src: string;
   x: number;
   y: number;
@@ -432,6 +433,7 @@ const normalizeSlideV2 = (ctx: any, opts?: BuildOptions): SlidePayloadV2 => {
 
   const userImagesAll: UserImage[] = (imagesForSave ?? []).map((img: any) => ({
     id: img.id,
+    groupId: img.groupId,
     src: img.src,
     x: img.x,
     y: img.y,

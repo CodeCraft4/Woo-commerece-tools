@@ -15,6 +15,8 @@ import {
 import { COLORS } from "../../../constant/color";
 import { useSlide3 } from "../../../context/Slide3Context";
 import { handleAutoDeletedAudio } from "../../../lib/lib";
+import { getMediaContentType } from "../../../lib/mediaContentType";
+import useObjectUrl from "../../../hooks/useObjectUrl";
 
 interface Media3PopupProps {
   onClose: () => void;
@@ -43,18 +45,26 @@ const Media3Popup = ({ onClose, mediaType }: Media3PopupProps) => {
     []
   );
   const [isDeleteMedia, setIsDeleteMedia] = useState('')
+  const audioPreviewUrl = useObjectUrl(
+    audio3?.[0],
+    audio3?.[0]
+      ? getMediaContentType(audio3[0], isVideo ? "video/mp4" : "audio/mpeg")
+      : undefined
+  );
 
   const generateId = () => Date.now() + Math.random();
 
   // Handle audio file selection
   const handleAudioFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files) return;
+    const input = e.currentTarget;
+    const files = Array.from(input.files ?? []);
+    input.value = "";
+    if (files.length === 0) return;
 
     // Allowed extensions
     const allowedExtensions = ["mp3", "wav", "aiff", "aac", "m4a"];
 
-    const validFiles = Array.from(files).filter((file) => {
+    const validFiles = files.filter((file) => {
       const fileSizeMB = file.size / (1024 * 1024);
       const ext = file.name.split(".").pop()?.toLowerCase();
 
@@ -129,6 +139,7 @@ const Media3Popup = ({ onClose, mediaType }: Media3PopupProps) => {
           .from("media")
           .upload(filePath, file, {
             upsert: true,
+            contentType: getMediaContentType(file, "audio/mpeg"),
             metadata: {
               user_id: user?.id,
               created_at: new Date().toISOString(),
@@ -137,7 +148,7 @@ const Media3Popup = ({ onClose, mediaType }: Media3PopupProps) => {
 
         if (uploadError) {
           console.error("Upload error:", uploadError.message);
-          continue;
+          throw uploadError;
         }
 
         // Get public URL
@@ -168,6 +179,7 @@ const Media3Popup = ({ onClose, mediaType }: Media3PopupProps) => {
       setUpload3(true);
     } catch (err) {
       console.error("Error uploading audio:", err);
+      toast.error(err instanceof Error ? err.message : "Audio upload failed. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -459,7 +471,7 @@ const Media3Popup = ({ onClose, mediaType }: Media3PopupProps) => {
             </>
           )}
 
-          {audio3 && (
+          {audio3 && audioPreviewUrl && (
             <Box
               sx={{
                 width: "100%",
@@ -468,8 +480,9 @@ const Media3Popup = ({ onClose, mediaType }: Media3PopupProps) => {
             >
               {isVideo ? (
                 <video
-                  src={URL.createObjectURL(audio3[0])}
+                  src={audioPreviewUrl}
                   controls
+                  preload="metadata"
                   autoPlay={false}
                   onLoadedMetadata={(e) =>
                     setDuration3(e.currentTarget.duration)
@@ -478,8 +491,9 @@ const Media3Popup = ({ onClose, mediaType }: Media3PopupProps) => {
                 />
               ) : (
                 <audio
-                  src={URL.createObjectURL(audio3[0])}
+                  src={audioPreviewUrl}
                   controls
+                  preload="metadata"
                   onLoadedMetadata={(e) =>
                     setDuration3(e.currentTarget.duration)
                   }

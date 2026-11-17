@@ -77,7 +77,8 @@ export const fetchCardProductDetailsById = async (id: string | number) => {
       saleprice,
       salea4price,
       salea5price,
-      saleusletter
+      saleusletter,
+      polygonlayout
     `)
     .eq("id", id)
     .single();

@@ -85,7 +85,7 @@ const ImageAdjustment1 = (props: ImageAdjustment1Props) => {
                 top: isMobile ? "auto" : "auto",
                 transform: "none",
                 zIndex: isMobile ? 1401 : 1299,
-                height: isMobile ? "auto" : 600,
+                height: isMobile ? "auto" : 300,
                 width: isMobile ? "100%" : "auto",
                 bgcolor: "white",
                 mt: isMobile ? 0 : 1,
@@ -99,7 +99,7 @@ const ImageAdjustment1 = (props: ImageAdjustment1Props) => {
                 sx={{
                     display: "flex",
                     flexDirection: isMobile ? "row" : "column",
-                    height: isMobile ? "auto" : "600px",
+                    height: isMobile ? "auto" : "300px",
                     width: "100%",
                     alignItems: isMobile ? "center" : "stretch",
                     justifyContent: isMobile ? "flex-start" : "center",

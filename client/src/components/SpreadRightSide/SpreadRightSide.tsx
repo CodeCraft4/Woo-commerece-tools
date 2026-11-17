@@ -14,6 +14,8 @@ import {
 } from "@mui/icons-material";
 import QrGenerator from "../QR-code/Qrcode";
 import { Rnd } from "react-rnd";
+import RotatedSelectionRnd from "../RotatedSelectionRnd/RotatedSelectionRnd";
+import { moveImageGroup, resizeImageGroup } from "../../lib/editorImageGroups";
 import { COLORS } from "../../constant/color";
 import { useSlide3 } from "../../context/Slide3Context";
 import { motion } from "framer-motion";
@@ -84,9 +86,9 @@ type LayoutNorm = {
 
 type RndProps = ComponentProps<typeof Rnd>;
 const CanvasScaleContext = createContext(1);
-const ScaledRnd = (props: RndProps) => {
+const ScaledRnd = ({ controllerRotation = 0, ...props }: RndProps & { controllerRotation?: number }) => {
   const scale = useContext(CanvasScaleContext);
-  return <Rnd {...props} scale={props.scale ?? scale} />;
+  return <RotatedSelectionRnd {...props} controllerRotation={controllerRotation} scale={props.scale ?? scale} />;
 };
 
 const focusEditableTextFromTarget = (target: EventTarget | null) => {
@@ -751,6 +753,10 @@ const SpreadRightSide = ({
 
   // Add this handler to initialize draggable state for images (omitted for brevity)
   useEffect(() => {
+    const isCanvasDuplicate = (img: any) =>
+      typeof img.id === "string" &&
+      (img.id.startsWith("img-dup-") || img.id.startsWith("img-duplicate-"));
+
     // ✅ Draft restore hua hai aur images3 abhi empty hai => wipe mat karo
     if (restoredDraftRef.current && images3.length === 0) return;
 
@@ -771,7 +777,7 @@ const SpreadRightSide = ({
           }));
 
         const stillValid = prev.filter((img: any) =>
-          images3.some((incoming) => incoming.id === img.id)
+          isCanvasDuplicate(img) || images3.some((incoming) => incoming.id === img.id)
         );
 
         const next = [...stillValid, ...newOnes];
@@ -779,7 +785,9 @@ const SpreadRightSide = ({
       });
     } else {
       // ✅ new card me jab user saari images delete kare => clear hona chahiye
-      setDraggableImages3((prev: any[]) => mergePreservePdf(prev, []));
+      setDraggableImages3((prev: any[]) =>
+        mergePreservePdf(prev, prev.filter(isCanvasDuplicate))
+      );
     }
   }, [images3, setDraggableImages3]);
 
@@ -1001,48 +1009,38 @@ const SpreadRightSide = ({
   const selectedLocked = getSelectedLocked();
 
 
-  // ---------------- Z-Index helpers for images ----------------
-  const normalizeZ = (arr: any[]) =>
-    [...arr]
-      .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
-      .map((item, i) => ({ ...item, zIndex: i + 1 }));
+  // Keep editable text and images in one stack so either can cross the other.
+  const moveLayer = (selection: any, destination: "front" | "back") => {
+    const target =
+      selection && typeof selection === "object" && "type" in selection
+        ? selection
+        : { type: "image", id: selection };
+    const layers = [
+      ...textElements3.map((item: any) => ({ ...item, type: "text" })),
+      ...draggableImages3.map((item: any) => ({ ...item, type: "image" })),
+    ].sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
+    const targetIndex = layers.findIndex(
+      (item) => item.type === target.type && String(item.id) === String(target.id),
+    );
+    if (targetIndex < 0 || layers[targetIndex].locked) return;
 
-  const swapZ = (arr: any[], idA: any, idB: any) => {
-    const next = arr.map((o) => ({ ...o }));
-    const a = next.find((x) => x.id === idA);
-    const b = next.find((x) => x.id === idB);
-    if (!a || !b) return arr;
-    const tmp = a.zIndex ?? 1;
-    a.zIndex = b.zIndex ?? 1;
-    b.zIndex = tmp;
-    return next;
+    const [selectedLayer] = layers.splice(targetIndex, 1);
+    if (destination === "front") layers.push(selectedLayer);
+    else layers.unshift(selectedLayer);
+
+    const zIndexes = new Map(
+      layers.map((item, index) => [`${item.type}:${String(item.id)}`, index + 1]),
+    );
+    setTextElements3((prev: any[]) =>
+      prev.map((item) => ({ ...item, zIndex: zIndexes.get(`text:${String(item.id)}`) ?? item.zIndex })),
+    );
+    setDraggableImages3((prev: any[]) =>
+      prev.map((item) => ({ ...item, zIndex: zIndexes.get(`image:${String(item.id)}`) ?? item.zIndex })),
+    );
   };
 
-  const layerUp = (id: any) => {
-    setDraggableImages3((prev) => {
-      const withZ = normalizeZ(prev);
-      const me = withZ.find((x) => x.id === id);
-      if (!me) return prev;
-      const higher = withZ
-        .filter((x) => (x.zIndex ?? 0) > (me.zIndex ?? 0))
-        .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))[0];
-      if (!higher) return prev;
-      return swapZ(withZ, me.id, higher.id);
-    });
-  };
-
-  const layerDown = (id: any) => {
-    setDraggableImages3((prev) => {
-      const withZ = normalizeZ(prev);
-      const me = withZ.find((x) => x.id === id);
-      if (!me) return prev;
-      const lower = withZ
-        .filter((x) => (x.zIndex ?? 0) < (me.zIndex ?? 0))
-        .sort((a, b) => (b.zIndex ?? 0) - (a.zIndex ?? 0))[0];
-      if (!lower) return prev;
-      return swapZ(withZ, me.id, lower.id);
-    });
-  };
+  const layerUp = (selection: any) => moveLayer(selection, "front");
+  const layerDown = (selection: any) => moveLayer(selection, "back");
 
 
   const placerRef = useRef<HTMLDivElement | null>(null);
@@ -1348,6 +1346,13 @@ const SpreadRightSide = ({
                         return (
                           <ScaledRnd
                             key={textElement.id}
+                            className={`admin-editor-object${selectedTextId3 === textElement.id ? " admin-editor-object-active" : ""}`}
+                            controllerRotation={textElement.rotation || 0}
+                            onClick={() => {
+                              setSelectedTextId3(textElement.id);
+                              setSelectedShapeImageId3(null);
+                              setSelectedStickerIndex2(null);
+                            }}
                             cancel={textElement.isEditing ? ".no-drag, .text-edit" : ".no-drag"}
                             enableUserSelectHack={false}
                             enableResizing={{ bottomRight: true }}
@@ -1741,6 +1746,9 @@ const SpreadRightSide = ({
                     return (
                       <ScaledRnd
                         key={id}
+                        className={`admin-editor-object${isSelected ? " admin-editor-object-active" : ""}`}
+                        data-admin-editor-image-id={String(id)}
+                        controllerRotation={rotation}
                         size={{ width, height }}
                         position={{ x, y }}
                         bounds="parent"
@@ -1755,14 +1763,14 @@ const SpreadRightSide = ({
                           const nextX = snap.snappedX ? snap.x : d.x;
                           const nextY = snap.snappedY ? snap.y : d.y;
                           setDraggableImages3((prev) =>
-                            prev.map((img) => (img.id === id ? { ...img, x: nextX, y: nextY } : img))
+                            moveImageGroup(prev, id, nextX, nextY)
                           );
                         }}
                         onDragStop={(_, d) => {
                           if (isLocked) return;
                           const snap = align.onDrag(d.x, d.y, width, height, alignItems, `img:${id}`);
                           setDraggableImages3((prev) =>
-                            prev.map((img) => (img.id === id ? { ...img, x: snap.x, y: snap.y } : img))
+                            moveImageGroup(prev, id, snap.x, snap.y)
                           );
                           align.onDragStop();
                         }}
@@ -1771,11 +1779,7 @@ const SpreadRightSide = ({
                           const newWidth = parseInt(ref.style.width);
                           const newHeight = parseInt(ref.style.height);
                           setDraggableImages3((prev) =>
-                            prev.map((img) =>
-                              img.id === id
-                                ? { ...img, width: newWidth, height: newHeight, x: position.x, y: position.y }
-                                : img
-                            )
+                            resizeImageGroup(prev, id, newWidth, newHeight, position.x, position.y)
                           );
                         }}
                         style={{
@@ -1783,10 +1787,14 @@ const SpreadRightSide = ({
                           boxSizing: "border-box",
                           borderRadius: 8,
                           touchAction: "none",
-                          outline: isSelected ? "2px solid #1976d2" : "none",
+                          outline: "none",
                           opacity: isLocked ? 0.9 : 1,
                         }}
-                        onClick={() => setSelectedShapeImageId3(id)}
+                        onClick={() => {
+                          setSelectedShapeImageId3(id);
+                          setSelectedTextId3(null);
+                          setSelectedStickerIndex2(null);
+                        }}
                         resizeHandleStyles={{
                           bottomRight: {
                             width: isMobile ? "20px" : "10px",
@@ -1990,7 +1998,8 @@ const SpreadRightSide = ({
                               }}
                               sx={{
                                 position: "absolute",
-                                top: -25,
+                                top: isAdminEditor ? undefined : -25,
+                                bottom: isAdminEditor ? -25 : undefined,
                                 right: -5,
                                 bgcolor: "black",
                                 color: "white",
@@ -2372,6 +2381,13 @@ const SpreadRightSide = ({
                   return (
                     <ScaledRnd
                       key={sticker.id || index}
+                      className={`admin-editor-object${isSelected ? " admin-editor-object-active" : ""}`}
+                      controllerRotation={sticker.rotation || 0}
+                      onClick={() => {
+                        setSelectedStickerIndex2(index);
+                        setSelectedTextId3(null);
+                        setSelectedShapeImageId3(null);
+                      }}
                       size={{ width: sticker.width, height: sticker.height }}
                       position={{ x: sticker.x, y: sticker.y }}
                       bounds="parent"
@@ -2441,7 +2457,7 @@ const SpreadRightSide = ({
                         zIndex: sticker.zIndex,
                         position: "absolute",
                         touchAction: "none",
-                        outline: isSelected ? "2px solid #1976d2" : "none",
+                        outline: "none",
                         opacity: isLocked ? 0.9 : 1,
                       }}
                     >
@@ -2472,7 +2488,16 @@ const SpreadRightSide = ({
                             }}
                             sx={{
                               position: "absolute",
-                              top: -isMobile ? -20 : -8,
+                              top: isAdminEditor
+                                ? undefined
+                                : isMobile
+                                  ? -20
+                                  : -8,
+                              bottom: isAdminEditor
+                                ? isMobile
+                                  ? -32
+                                  : -25
+                                : undefined,
                               right: -isMobile ? -20 : -10,
                               bgcolor: "black",
                               color: "white",
@@ -2701,6 +2726,13 @@ const SpreadRightSide = ({
                     return (
                       <ScaledRnd
                         key={textElement.id}
+                        className={`admin-editor-object${selectedTextId3 === textElement.id ? " admin-editor-object-active" : ""}`}
+                        controllerRotation={textElement.rotation || 0}
+                        onClick={() => {
+                          setSelectedTextId3(textElement.id);
+                          setSelectedShapeImageId3(null);
+                          setSelectedStickerIndex2(null);
+                        }}
                         cancel={textElement.isEditing ? ".no-drag, .text-edit" : ".no-drag"}
                         enableUserSelectHack={false}
                         enableResizing={{ bottomRight: true }}
@@ -3184,6 +3216,13 @@ const SpreadRightSide = ({
                     return (
                       <ScaledRnd
                         key={id}
+                        className={`admin-editor-object${selectedShapeImageId3 === id ? " admin-editor-object-active" : ""}`}
+                        controllerRotation={rotation}
+                        onClick={() => {
+                          setSelectedShapeImageId3(id);
+                          setSelectedTextId3(null);
+                          setSelectedStickerIndex2(null);
+                        }}
                         size={{ width, height }}
                         position={{ x, y }}
                         bounds="parent"
@@ -3338,7 +3377,8 @@ const SpreadRightSide = ({
                             }}
                             sx={{
                               position: "absolute",
-                              top: -25,
+                              top: isAdminEditor ? undefined : -25,
+                              bottom: isAdminEditor ? -25 : undefined,
                               right: -5,
                               bgcolor: "black",
                               color: "white",
@@ -3758,6 +3798,13 @@ const SpreadRightSide = ({
                   return (
                     <ScaledRnd
                       key={sticker.id || index}
+                      className={`admin-editor-object${selectedStickerIndex2 === index ? " admin-editor-object-active" : ""}`}
+                      controllerRotation={sticker.rotation || 0}
+                      onClick={() => {
+                        setSelectedStickerIndex2(index);
+                        setSelectedTextId3(null);
+                        setSelectedShapeImageId3(null);
+                      }}
                       size={{ width: sticker.width, height: sticker.height }}
                       position={{ x: sticker.x, y: sticker.y }}
                       bounds="parent"
@@ -3859,7 +3906,16 @@ const SpreadRightSide = ({
                           }}
                           sx={{
                             position: "absolute",
-                            top: -isMobile ? -20 : -8,
+                            top: isAdminEditor
+                              ? undefined
+                              : isMobile
+                                ? -20
+                                : -8,
+                            bottom: isAdminEditor
+                              ? isMobile
+                                ? -32
+                                : -25
+                              : undefined,
                             right: -isMobile ? -20 : -10,
                             bgcolor: "black",
                             color: "white",

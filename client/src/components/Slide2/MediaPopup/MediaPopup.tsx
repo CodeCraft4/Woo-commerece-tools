@@ -14,6 +14,8 @@ import {
 } from "@mui/icons-material";
 import { COLORS } from "../../../constant/color";
 import { handleAutoDeletedAudio } from "../../../lib/lib";
+import { getMediaContentType } from "../../../lib/mediaContentType";
+import useObjectUrl from "../../../hooks/useObjectUrl";
 
 interface MediaPopupProps {
   onClose: () => void;
@@ -42,18 +44,26 @@ const MediaPopup = ({ onClose, mediaType, activeIndex }: MediaPopupProps) => {
     []
   );
   const [isDeleteMedia, setIsDeleteMedia] = useState('')
+  const audioPreviewUrl = useObjectUrl(
+    audio?.[0],
+    audio?.[0]
+      ? getMediaContentType(audio[0], isVideo ? "video/mp4" : "audio/mpeg")
+      : undefined
+  );
 
   const generateId = () => Date.now() + Math.random();
 
   // Handle audio file selection
   const handleAudioFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files) return;
+    const input = e.currentTarget;
+    const files = Array.from(input.files ?? []);
+    input.value = "";
+    if (files.length === 0) return;
 
     // Allowed extensions
     const allowedExtensions = ["mp3", "wav", "aiff", "aac", "m4a"];
 
-    const validFiles = Array.from(files).filter((file) => {
+    const validFiles = files.filter((file) => {
       const fileSizeMB = file.size / (1024 * 1024);
       const ext = file.name.split(".").pop()?.toLowerCase();
 
@@ -129,6 +139,7 @@ const MediaPopup = ({ onClose, mediaType, activeIndex }: MediaPopupProps) => {
           .from("media")
           .upload(filePath, file, {
             upsert: true,
+            contentType: getMediaContentType(file, "audio/mpeg"),
             metadata: {
               user_id: user?.id,
               created_at: new Date().toISOString(),
@@ -137,7 +148,7 @@ const MediaPopup = ({ onClose, mediaType, activeIndex }: MediaPopupProps) => {
 
         if (uploadError) {
           console.error("Upload error:", uploadError.message);
-          continue;
+          throw uploadError;
         }
 
         // Get public URL
@@ -168,6 +179,7 @@ const MediaPopup = ({ onClose, mediaType, activeIndex }: MediaPopupProps) => {
       setUpload(true);
     } catch (err) {
       console.error("Error uploading audio:", err);
+      toast.error(err instanceof Error ? err.message : "Audio upload failed. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -460,7 +472,7 @@ const MediaPopup = ({ onClose, mediaType, activeIndex }: MediaPopupProps) => {
             </>
           )}
 
-          {audio && (
+          {audio && audioPreviewUrl && (
             <Box
               sx={{
                 width: "100%",
@@ -470,8 +482,9 @@ const MediaPopup = ({ onClose, mediaType, activeIndex }: MediaPopupProps) => {
             >
               {isVideo ? (
                 <video
-                  src={URL.createObjectURL(audio[0])}
+                  src={audioPreviewUrl}
                   controls
+                  preload="metadata"
                   autoPlay={false}
                   onLoadedMetadata={(e) =>
                     setDuration(e.currentTarget.duration)
@@ -480,8 +493,9 @@ const MediaPopup = ({ onClose, mediaType, activeIndex }: MediaPopupProps) => {
                 />
               ) : (
                 <audio
-                  src={URL.createObjectURL(audio[0])}
+                  src={audioPreviewUrl}
                   controls
+                  preload="metadata"
                   onLoadedMetadata={(e) =>
                     setDuration(e.currentTarget.duration)
                   }

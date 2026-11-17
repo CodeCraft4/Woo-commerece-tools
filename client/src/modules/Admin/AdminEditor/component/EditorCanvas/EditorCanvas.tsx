@@ -1,12 +1,13 @@
 import React, {
   forwardRef,
+  useCallback,
   useImperativeHandle,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { Box, IconButton, TextField, Typography } from "@mui/material";
-import { Close, Edit, ImageRounded } from "@mui/icons-material";
+import { Box, Button, IconButton, TextField, Typography } from "@mui/material";
+import { Close, Edit, ImageRounded, Link, LinkOff } from "@mui/icons-material";
 import { Rnd } from "react-rnd";
 import type {
   ElementType,
@@ -62,6 +63,7 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
     const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
     const [selectedStickerId, setSelectedStickerId] =
       useState<string | null>(null);
+    const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
     const draggingRef = useRef(false);
     const activeElementRef = useRef<string | null>(null);
@@ -72,10 +74,200 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
       [textElements, selectedTextId]
     );
 
-    const updateTextElement = (id: string, patch: TextPatch) =>
+    const updateTextElement = useCallback((id: string, patch: TextPatch) =>
       setTextElements((prev) =>
         prev.map((e) => (e.id === id ? { ...e, ...patch } : e))
+      ), [setTextElements]);
+
+    const allElements = [...elements, ...textElements, ...stickerElements];
+    const selectedElements = allElements.filter((element) =>
+      selectedIds.includes(element.id)
+    );
+    const selectedGroupIds = new Set(
+      allElements
+        .filter((element) => selectedIds.includes(element.id) && element.groupId)
+        .map((element) => element.groupId)
+        .filter((groupId): groupId is string => Boolean(groupId))
+    );
+    const canUngroup = selectedGroupIds.size > 0;
+
+    const selectObject = (
+      id: string,
+      groupId: string | undefined,
+      additive: boolean
+    ) => {
+      if (additive) {
+        setSelectedIds((prev) =>
+          prev.includes(id)
+            ? prev.filter((selectedId) => selectedId !== id)
+            : [...prev, id]
+        );
+        setSelectedElementId(null);
+        setSelectedTextId(null);
+        setSelectedStickerId(null);
+        return;
+      }
+
+      const nextIds = groupId
+        ? allElements
+            .filter((element) => element.groupId === groupId)
+            .map((element) => element.id)
+        : [id];
+      setSelectedIds(nextIds);
+      setSelectedElementId(elements.some((element) => element.id === id) ? id : null);
+      setSelectedTextId(textElements.some((element) => element.id === id) ? id : null);
+      setSelectedStickerId(stickerElements.some((element) => element.id === id) ? id : null);
+    };
+
+    const groupSelection = () => {
+      if (selectedElements.length < 2) return;
+      const groupId = `group_${Date.now()}`;
+      setElements((prev) =>
+        prev.map((element) =>
+          selectedIds.includes(element.id) ? { ...element, groupId } : element
+        )
       );
+      setTextElements((prev) =>
+        prev.map((element) =>
+          selectedIds.includes(element.id) ? { ...element, groupId } : element
+        )
+      );
+      setStickerElements((prev) =>
+        prev.map((element) =>
+          selectedIds.includes(element.id) ? { ...element, groupId } : element
+        )
+      );
+    };
+
+    const ungroupSelection = () => {
+      if (!canUngroup) return;
+      setElements((prev) =>
+        prev.map((element) =>
+          selectedGroupIds.has(element.groupId ?? "")
+            ? { ...element, groupId: undefined }
+            : element
+        )
+      );
+      setTextElements((prev) =>
+        prev.map((element) =>
+          selectedGroupIds.has(element.groupId ?? "")
+            ? { ...element, groupId: undefined }
+            : element
+        )
+      );
+      setStickerElements((prev) =>
+        prev.map((element) =>
+          selectedGroupIds.has(element.groupId ?? "")
+            ? { ...element, groupId: undefined }
+            : element
+        )
+      );
+    };
+
+    const handleCanvasKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "g") return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.closest("input, textarea, [contenteditable='true']"))
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.shiftKey) {
+        ungroupSelection();
+      } else {
+        groupSelection();
+      }
+    };
+
+    const selectObjectFromMouseDown = (
+      event: MouseEvent | React.MouseEvent,
+      id: string,
+      groupId?: string
+    ) => {
+      if (draggingRef.current) return;
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.closest("button, input, textarea, .no-select")
+      ) {
+        return;
+      }
+      selectObject(id, groupId, event.shiftKey || event.metaKey || event.ctrlKey);
+    };
+
+    const moveSelectedObjects = (id: string, x: number, y: number) => {
+      const movedElement = allElements.find((element) => element.id === id);
+      if (!movedElement) return;
+      const movingIds = movedElement.groupId
+        ? allElements
+            .filter((element) => element.groupId === movedElement.groupId)
+            .map((element) => element.id)
+        : selectedIds.includes(id)
+          ? selectedIds
+          : [id];
+      const deltaX = x - movedElement.x;
+      const deltaY = y - movedElement.y;
+      const updatePositions = <T extends { id: string; x: number; y: number }>(
+        items: T[]
+      ) =>
+        items.map((item) =>
+          movingIds.includes(item.id)
+            ? { ...item, x: item.x + deltaX, y: item.y + deltaY }
+            : item
+        );
+      setElements(updatePositions);
+      setTextElements(updatePositions);
+      setStickerElements(updatePositions);
+    };
+
+    const resizeSelectedObjects = (
+      id: string,
+      width: number,
+      height: number,
+      x: number,
+      y: number
+    ) => {
+      const resizedElement = allElements.find((element) => element.id === id);
+      if (!resizedElement) return;
+
+      const scaleX = resizedElement.width > 0 ? width / resizedElement.width : 1;
+      const scaleY = resizedElement.height > 0 ? height / resizedElement.height : 1;
+      const scaleFont = Math.sqrt(scaleX * scaleY);
+      const resizedIds = new Set(
+        resizedElement.groupId
+          ? allElements
+              .filter((element) => element.groupId === resizedElement.groupId)
+              .map((element) => element.id)
+          : [id]
+      );
+      const resizeItems = <T extends { id: string; x: number; y: number; width: number; height: number }>(
+        items: T[]
+      ) =>
+        items.map((item) =>
+          resizedIds.has(item.id)
+            ? {
+                ...item,
+                x: x + (item.x - resizedElement.x) * scaleX,
+                y: y + (item.y - resizedElement.y) * scaleY,
+                width: item.width * scaleX,
+                height: item.height * scaleY,
+              }
+            : item
+        );
+
+      setElements(resizeItems);
+      setTextElements((prev) =>
+        resizeItems(prev).map((item) =>
+          resizedIds.has(item.id) && typeof item.fontSize === "number"
+            ? { ...item, fontSize: item.fontSize * scaleFont }
+            : item
+        )
+      );
+      setStickerElements(resizeItems);
+    };
 
     useImperativeHandle(
       ref,
@@ -87,6 +279,7 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
             ...prev,
             { id, x: 60, y: 60, width: 200, height: 120, src: null },
           ]);
+          setSelectedIds([id]);
           setSelectedElementId(id);
           setSelectedTextId(null);
           setSelectedStickerId(null);
@@ -112,6 +305,7 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
               color: "#000000",
             },
           ]);
+          setSelectedIds([id]);
           setSelectedTextId(id);
           setSelectedElementId(null);
           setSelectedStickerId(null);
@@ -146,11 +340,13 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
               zIndex: 2 + prev.length,
             },
           ]);
+          setSelectedIds([id]);
           setSelectedStickerId(id);
           setSelectedTextId(null);
           setSelectedElementId(null);
         },
         clearSelection: () => {
+          setSelectedIds([]);
           setSelectedTextId(null);
           setSelectedElementId(null);
           setSelectedStickerId(null);
@@ -161,6 +357,7 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
         disabled,
         selectedText,
         selectedTextId,
+        updateTextElement,
         setElements,
         setTextElements,
         setStickerElements,
@@ -196,7 +393,12 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
 
     return (
       <Box
-        onMouseDown={onFocus}
+        tabIndex={0}
+        onKeyDown={handleCanvasKeyDown}
+        onMouseDown={(event: React.MouseEvent<HTMLDivElement>) => {
+          event.currentTarget.focus({ preventScroll: true });
+          onFocus?.();
+        }}
         sx={{
           width: {
             md: `${baseSize.mdW * scale}px`,
@@ -233,6 +435,48 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
             transformOrigin: "top left",
           }}
         >
+        {selectedElements.length > 0 && (
+          <Box
+            sx={{
+              position: "absolute",
+              top: 8,
+              right: 8,
+              zIndex: 100,
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+              p: 0.5,
+              borderRadius: 1,
+              bgcolor: "rgba(255,255,255,0.95)",
+              boxShadow: 1,
+            }}
+          >
+            <Typography variant="caption" sx={{ px: 0.5 }}>
+              {selectedElements.length} selected
+            </Typography>
+            {selectedElements.length === 1 && (
+              <Typography variant="caption" color="text.secondary">
+                Shift-click to select more · Ctrl+G to group · Ctrl+Shift+G to ungroup
+              </Typography>
+            )}
+            <Button
+              size="small"
+              startIcon={<Link />}
+              disabled={selectedElements.length < 2}
+              onClick={groupSelection}
+            >
+              Group
+            </Button>
+            <Button
+              size="small"
+              startIcon={<LinkOff />}
+              disabled={!canUngroup}
+              onClick={ungroupSelection}
+            >
+              Ungroup
+            </Button>
+          </Box>
+        )}
         <input
           type="file"
           accept="image/*"
@@ -244,16 +488,15 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
         {elements.map((el) => (
           <Rnd
             key={el.id}
-            default={{ x: el.x, y: el.y, width: el.width, height: el.height }}
+            position={{ x: el.x, y: el.y }}
+            size={{ width: el.width, height: el.height }}
             bounds="parent"
             scale={scale}
             onDragStart={() => {
               draggingRef.current = true;
             }}
             onDragStop={(_, d) => {
-              setElements((prev) =>
-                prev.map((p) => (p.id === el.id ? { ...p, x: d.x, y: d.y } : p))
-              );
+              moveSelectedObjects(el.id, d.x, d.y);
               setTimeout(() => {
                 draggingRef.current = false;
               }, 50);
@@ -262,18 +505,12 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
               draggingRef.current = true;
             }}
             onResizeStop={(_, __, ref, ___, pos) => {
-              setElements((prev) =>
-                prev.map((p) =>
-                  p.id === el.id
-                    ? {
-                        ...p,
-                        width: parseInt(ref.style.width, 10),
-                        height: parseInt(ref.style.height, 10),
-                        x: pos.x,
-                        y: pos.y,
-                      }
-                    : p
-                )
+              resizeSelectedObjects(
+                el.id,
+                parseFloat(ref.style.width),
+                parseFloat(ref.style.height),
+                pos.x,
+                pos.y
               );
               setTimeout(() => {
                 draggingRef.current = false;
@@ -304,15 +541,17 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
               bottom: false,
               bottomRight: true,
             }}
-            onClick={(e: any) => {
+            onClick={(e: React.MouseEvent) => {
               e.stopPropagation();
               if (draggingRef.current) return;
-              setSelectedElementId(el.id);
-              setSelectedTextId(null);
-              setSelectedStickerId(null);
               activeElementRef.current = el.id;
-              fileRef.current?.click(); // why: replace on click
+              if (!e.shiftKey && !e.metaKey && !e.ctrlKey) {
+                fileRef.current?.click(); // why: replace on click
+              }
             }}
+            onMouseDown={(e) =>
+              selectObjectFromMouseDown(e, el.id, el.groupId)
+            }
           >
             <Box
               sx={{
@@ -334,6 +573,7 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
               onClick={(e) => {
                 e.stopPropagation();
                 setElements((prev) => prev.filter((p) => p.id !== el.id));
+                setSelectedIds((prev) => prev.filter((id) => id !== el.id));
                 if (selectedElementId === el.id) setSelectedElementId(null);
               }}
             >
@@ -366,14 +606,15 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
         {textElements.map((t) => (
           <Rnd
             key={t.id}
-            default={{ x: t.x, y: t.y, width: t.width, height: t.height }}
+            position={{ x: t.x, y: t.y }}
+            size={{ width: t.width, height: t.height }}
             bounds="parent"
             scale={scale}
             onDragStart={() => {
               draggingRef.current = true;
             }}
             onDragStop={(_, d) => {
-              updateTextElement(t.id, { x: d.x, y: d.y });
+              moveSelectedObjects(t.id, d.x, d.y);
               setTimeout(() => {
                 draggingRef.current = false;
               }, 50);
@@ -382,12 +623,13 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
               draggingRef.current = true;
             }}
             onResizeStop={(_, __, ref, ___, pos) => {
-              updateTextElement(t.id, {
-                width: parseInt(ref.style.width, 10),
-                height: parseInt(ref.style.height, 10),
-                x: pos.x,
-                y: pos.y,
-              });
+              resizeSelectedObjects(
+                t.id,
+                parseFloat(ref.style.width),
+                parseFloat(ref.style.height),
+                pos.x,
+                pos.y
+              );
               setTimeout(() => {
                 draggingRef.current = false;
               }, 50);
@@ -396,9 +638,9 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
               borderRadius: 8,
               position: "absolute",
               overflow: "visible",
-              zIndex: selectedTextId === t.id ? 50 : 30,
+              zIndex: selectedIds.includes(t.id) ? 50 : 30,
               border:
-                selectedTextId === t.id
+                selectedIds.includes(t.id)
                   ? "2px solid #1976d2"
                   : "1px solid rgba(0,0,0,0.06)",
             }}
@@ -421,12 +663,9 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
               bottom: false,
               bottomRight: true,
             }}
-            onClick={() => {
-              if (draggingRef.current) return;
-              setSelectedTextId(t.id);
-              setSelectedElementId(null);
-              setSelectedStickerId(null);
-            }}
+            onMouseDown={(e) =>
+              selectObjectFromMouseDown(e, t.id, t.groupId)
+            }
           >
             <Box
               sx={{
@@ -473,6 +712,9 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
                       setTextElements((prev) =>
                         prev.filter((el) => el.id !== t.id)
                       );
+                      setSelectedIds((prev) =>
+                        prev.filter((id) => id !== t.id)
+                      );
                       setSelectedTextId(null);
                     }}
                     sx={{
@@ -511,9 +753,7 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
                   <IconButton
                     onClick={(e) => {
                       e.stopPropagation();
-                      setSelectedTextId(t.id);
-                      setSelectedElementId(null);
-                      setSelectedStickerId(null);
+                      selectObject(t.id, t.groupId, false);
                     }}
                     sx={{ position: "absolute", top: -15, right: -8 }}
                   >
@@ -528,13 +768,12 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
         {stickerElements.map((st) => (
           <Rnd
             key={st.id}
-            default={{ x: st.x, y: st.y, width: st.width, height: st.height }}
+            position={{ x: st.x, y: st.y }}
+            size={{ width: st.width, height: st.height }}
             bounds="parent"
             scale={scale}
             onDragStop={(_, d) => {
-              setStickerElements((prev) =>
-                prev.map((s) => (s.id === st.id ? { ...s, x: d.x, y: d.y } : s))
-              );
+              moveSelectedObjects(st.id, d.x, d.y);
               setTimeout(() => {
                 draggingRef.current = false;
               }, 50);
@@ -543,29 +782,22 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
               draggingRef.current = true;
             }}
             onResizeStop={(_, __, ref, ___, pos) => {
-              setStickerElements((prev) =>
-                prev.map((s) =>
-                  s.id === st.id
-                    ? {
-                        ...s,
-                        width: parseInt(ref.style.width),
-                        height: parseInt(ref.style.height),
-                        x: pos.x,
-                        y: pos.y,
-                      }
-                    : s
-                )
+              resizeSelectedObjects(
+                st.id,
+                parseFloat(ref.style.width),
+                parseFloat(ref.style.height),
+                pos.x,
+                pos.y
               );
               setTimeout(() => {
                 draggingRef.current = false;
               }, 50);
             }}
-            onClick={(e: any) => {
+            onMouseDown={(e) =>
+              selectObjectFromMouseDown(e, st.id, st.groupId)
+            }
+            onClick={(e: React.MouseEvent) => {
               e.stopPropagation();
-              if (draggingRef.current) return;
-              setSelectedStickerId(st.id);
-              setSelectedTextId(null);
-              setSelectedElementId(null);
               setStickerElements((prev) =>
                 prev.map((s) =>
                   s.id === st.id ? { ...s, zIndex: prev.length + 50 } : s
@@ -575,7 +807,7 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
             style={{
               borderRadius: 8,
               border:
-                selectedStickerId === st.id
+                selectedIds.includes(st.id)
                   ? "2px solid #1976d2"
                   : "1px solid rgba(0,0,0,0.1)",
               position: "absolute",
@@ -607,7 +839,14 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(
               {selectedStickerId === st.id && (
                 <IconButton
                   onClick={() =>
-                    setStickerElements((prev) => prev.filter((s) => s.id !== st.id))
+                    {
+                      setStickerElements((prev) =>
+                        prev.filter((s) => s.id !== st.id)
+                      );
+                      setSelectedIds((prev) =>
+                        prev.filter((id) => id !== st.id)
+                      );
+                    }
                   }
                   sx={{
                     position: "absolute",

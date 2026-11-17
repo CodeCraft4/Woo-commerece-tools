@@ -25,6 +25,8 @@ import {
 import { useSlide1 } from "../../context/Slide1Context";
 import { useLocation, useParams } from "react-router-dom";
 import { Rnd } from "react-rnd";
+import RotatedSelectionRnd from "../RotatedSelectionRnd/RotatedSelectionRnd";
+import { moveImageGroup, resizeImageGroup } from "../../lib/editorImageGroups";
 import { motion } from "framer-motion";
 import QrGenerator from "../QR-code/Qrcode";
 import { COLORS } from "../../constant/color";
@@ -95,9 +97,9 @@ type LayoutNorm = {
 
 type RndProps = ComponentProps<typeof Rnd>;
 const CanvasScaleContext = createContext(1);
-const ScaledRnd = (props: RndProps) => {
+const ScaledRnd = ({ controllerRotation = 0, ...props }: RndProps & { controllerRotation?: number }) => {
   const scale = useContext(CanvasScaleContext);
-  return <Rnd {...props} scale={props.scale ?? scale} />;
+  return <RotatedSelectionRnd {...props} controllerRotation={controllerRotation} scale={props.scale ?? scale} />;
 };
 
 export const toElement = (obj: any, i: number, editable: boolean, prefix = "bg"): ElementEl => ({
@@ -859,6 +861,10 @@ const SlideCover = ({
 
   /* ------------------ init draggable state for user images (unchanged) ------------------ */
   useEffect(() => {
+    const isCanvasDuplicate = (img: any) =>
+      typeof img.id === "string" &&
+      (img.id.startsWith("img-dup-") || img.id.startsWith("img-duplicate-"));
+
     if (images1.length > 0) {
       setDraggableImages1((prev: any[]) => {
         const existingIds = prev.map((img: any) => img.id);
@@ -876,12 +882,16 @@ const SlideCover = ({
             zIndex: 1,
             locked: false,
           }));
-        const stillValid = prev.filter((img: any) => images1.some((incoming: any) => incoming.id === img.id));
+        const stillValid = prev.filter((img: any) =>
+          isCanvasDuplicate(img) || images1.some((incoming: any) => incoming.id === img.id)
+        );
         const next = [...stillValid, ...newOnes];
         return mergePreservePdf(prev, next);
       });
     } else {
-      setDraggableImages1((prev: any[]) => mergePreservePdf(prev, []));
+      setDraggableImages1((prev: any[]) =>
+        mergePreservePdf(prev, prev.filter(isCanvasDuplicate))
+      );
     }
   }, [images1, setDraggableImages1]);
 
@@ -950,14 +960,6 @@ const SlideCover = ({
       .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
       .map((n, i) => ({ ...n, zIndex: i + 1 }));
 
-  const swapGlobal = (arr: any[], i: number, j: number) => {
-    const next = arr.map((n) => ({ ...n }));
-    const tmp = next[i].zIndex;
-    next[i].zIndex = next[j].zIndex;
-    next[j].zIndex = tmp;
-    return next;
-  };
-
   const writeBack = (nodes: any[]) => {
     // Create quick lookup map
     const zMap = new Map(nodes.map((n) => [`${n.type}:${n.id}`, n.zIndex]));
@@ -979,35 +981,25 @@ const SlideCover = ({
     );
   };
 
-  const layerUpAny = ({ type, id }: { type: 'text' | 'image'; id: string }) => {
+  const moveGlobalLayer = (
+    { type, id }: { type: 'text' | 'image'; id: string },
+    destination: "front" | "back",
+  ) => {
     const list = normalizeGlobal(buildLayers());
     const idx = list.findIndex((n) => n.type === type && n.id === id);
     if (idx === -1) return;
 
     if (list[idx].locked) return;
-    // find the next unlocked ABOVE
-    const aboveIdx = list.findIndex((n, i) => i > idx && !n.locked);
-    if (aboveIdx === -1) return;
-
-    const swapped = swapGlobal(list, idx, aboveIdx);
-    writeBack(normalizeGlobal(swapped));
+    const [selectedLayer] = list.splice(idx, 1);
+    if (destination === "front") list.push(selectedLayer);
+    else list.unshift(selectedLayer);
+    writeBack(list.map((node, index) => ({ ...node, zIndex: index + 1 })));
   };
 
-  const layerDownAny = ({ type, id }: { type: 'text' | 'image'; id: string }) => {
-    const list = normalizeGlobal(buildLayers());
-    const idx = list.findIndex((n) => n.type === type && n.id === id);
-    if (idx === -1) return;
-
-    if (list[idx].locked) return;
-    // find the next unlocked BELOW (nearest lower)
-    for (let j = idx - 1; j >= 0; j--) {
-      if (!list[j].locked) {
-        const swapped = swapGlobal(list, idx, j);
-        writeBack(normalizeGlobal(swapped));
-        return;
-      }
-    }
-  };
+  const layerUpAny = (selection: { type: 'text' | 'image'; id: string }) =>
+    moveGlobalLayer(selection, "front");
+  const layerDownAny = (selection: { type: 'text' | 'image'; id: string }) =>
+    moveGlobalLayer(selection, "back");
   /* ------------------ selection + locking (admin) ------------------ */
   const currentSelection: any = useMemo(() => {
     if (selectedTextId1) return { type: "text", id: selectedTextId1 };
@@ -1640,6 +1632,13 @@ const SlideCover = ({
                   return (
                     <ScaledRnd
                       key={textElement.id}
+                      className={`admin-editor-object${selectedTextId1 === textElement.id ? " admin-editor-object-active" : ""}`}
+                      controllerRotation={textElement.rotation || 0}
+                      onClick={() => {
+                        setSelectedTextId1(textElement.id);
+                        setSelectedShapeImageId1(null);
+                        setSelectedStickerIndex(null);
+                      }}
                       cancel={textElement.isEditing ? ".no-drag, .text-edit" : ".no-drag"}
                       enableUserSelectHack={false}
                       enableResizing={{ bottomRight: true }}
@@ -2027,6 +2026,9 @@ const SlideCover = ({
                   return (
                     <ScaledRnd
                       key={id}
+                      className={`admin-editor-object${isSelected ? " admin-editor-object-active" : ""}`}
+                      data-admin-editor-image-id={String(id)}
+                      controllerRotation={rotation}
                       size={{ width, height }}
                       position={{ x, y }}
                       bounds="parent"
@@ -2041,14 +2043,14 @@ const SlideCover = ({
                         const nextX = snap.snappedX ? snap.x : d.x;
                         const nextY = snap.snappedY ? snap.y : d.y;
                         setDraggableImages1((prev) =>
-                          prev.map((img) => (img.id === id ? { ...img, x: nextX, y: nextY } : img))
+                          moveImageGroup(prev, id, nextX, nextY)
                         );
                       }}
                       onDragStop={(_, d) => {
                         if (isLocked) return;
                         const snap = align.onDrag(d.x, d.y, width, height, alignItems, `img:${id}`);
                         setDraggableImages1((prev) =>
-                          prev.map((img) => (img.id === id ? { ...img, x: snap.x, y: snap.y } : img))
+                          moveImageGroup(prev, id, snap.x, snap.y)
                         );
                         align.onDragStop();
                       }}
@@ -2057,11 +2059,7 @@ const SlideCover = ({
                         const newWidth = parseInt(ref.style.width);
                         const newHeight = parseInt(ref.style.height);
                         setDraggableImages1((prev) =>
-                          prev.map((img) =>
-                            img.id === id
-                              ? { ...img, width: newWidth, height: newHeight, x: position.x, y: position.y }
-                              : img
-                          )
+                          resizeImageGroup(prev, id, newWidth, newHeight, position.x, position.y)
                         );
                       }}
                       style={{
@@ -2069,10 +2067,14 @@ const SlideCover = ({
                         boxSizing: "border-box",
                         borderRadius: 8,
                         touchAction: "none",
-                        outline: isSelected ? "2px solid #1976d2" : "none",
+                        outline: "none",
                         opacity: isLocked ? 0.9 : 1,
                       }}
-                      onClick={() => setSelectedShapeImageId1(id)}
+                      onClick={() => {
+                        setSelectedShapeImageId1(id);
+                        setSelectedTextId1(null);
+                        setSelectedStickerIndex(null);
+                      }}
                       resizeHandleStyles={{
                         bottomRight: {
                           width: isMobile ? "20px" : "10px",
@@ -2285,7 +2287,8 @@ const SlideCover = ({
                             }}
                             sx={{
                               position: "absolute",
-                              top: -25,
+                              top: isAdminEditor ? undefined : -25,
+                              bottom: isAdminEditor ? -25 : undefined,
                               right: -5,
                               bgcolor: "black",
                               color: "white",
@@ -2663,6 +2666,13 @@ const SlideCover = ({
                 return (
                   <ScaledRnd
                     key={sticker.id || index}
+                    className={`admin-editor-object${isSelected ? " admin-editor-object-active" : ""}`}
+                    controllerRotation={sticker.rotation || 0}
+                    onClick={() => {
+                      setSelectedStickerIndex(index);
+                      setSelectedTextId1(null);
+                      setSelectedShapeImageId1(null);
+                    }}
                     size={{ width: sticker.width, height: sticker.height }}
                     position={{ x: sticker.x, y: sticker.y }}
                     bounds="parent"
@@ -2732,7 +2742,7 @@ const SlideCover = ({
                       zIndex: sticker.zIndex,
                       position: "absolute",
                       touchAction: "none",
-                      outline: isSelected ? "2px solid #1976d2" : "none",
+                      outline: "none",
                       opacity: isLocked ? 0.9 : 1,
                     }}
                   >
@@ -2762,7 +2772,16 @@ const SlideCover = ({
                           }}
                           sx={{
                             position: "absolute",
-                            top: -isMobile ? -20 : -8,
+                            top: isAdminEditor
+                              ? undefined
+                              : isMobile
+                                ? -20
+                                : -8,
+                            bottom: isAdminEditor
+                              ? isMobile
+                                ? -32
+                                : -25
+                              : undefined,
                             right: -isMobile ? -20 : -10,
                             bgcolor: "black",
                             color: "white",

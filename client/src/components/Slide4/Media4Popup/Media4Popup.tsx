@@ -14,6 +14,8 @@ import {
 } from "@mui/icons-material";
 import { COLORS } from "../../../constant/color";
 import { useSlide4 } from "../../../context/Slide4Context";
+import { getMediaContentType } from "../../../lib/mediaContentType";
+import useObjectUrl from "../../../hooks/useObjectUrl";
 
 interface Media4PopupProps {
   onClose: () => void;
@@ -41,18 +43,26 @@ const Media4Popup = ({ onClose, mediaType }: Media4PopupProps) => {
   const [userAudios, setUserAudios] = useState<{ id: string; url: string }[]>(
     []
   );
+  const audioPreviewUrl = useObjectUrl(
+    audio4?.[0],
+    audio4?.[0]
+      ? getMediaContentType(audio4[0], isVideo ? "video/mp4" : "audio/mpeg")
+      : undefined
+  );
 
   const generateId = () => Date.now() + Math.random();
 
   // Handle audio file selection
   const handleAudioFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files) return;
+    const input = e.currentTarget;
+    const files = Array.from(input.files ?? []);
+    input.value = "";
+    if (files.length === 0) return;
 
     // Allowed extensions
     const allowedExtensions = ["mp3", "wav", "aiff", "aac", "m4a"];
 
-    const validFiles = Array.from(files).filter((file) => {
+    const validFiles = files.filter((file) => {
       const fileSizeMB = file.size / (1024 * 1024);
       const ext = file.name.split(".").pop()?.toLowerCase();
 
@@ -124,7 +134,10 @@ const Media4Popup = ({ onClose, mediaType }: Media4PopupProps) => {
 
         const { error: uploadError } = await supabase.storage
           .from("media")
-          .upload(filePath, file, { upsert: true });
+          .upload(filePath, file, {
+            upsert: true,
+            contentType: getMediaContentType(file, "audio/mpeg"),
+          });
 
         if (uploadError) throw uploadError;
 
@@ -143,6 +156,7 @@ const Media4Popup = ({ onClose, mediaType }: Media4PopupProps) => {
       await fetchUserAudios();
     } catch (err) {
       console.error("Error uploading audio:", err);
+      toast.error(err instanceof Error ? err.message : "Audio upload failed. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -425,7 +439,7 @@ const Media4Popup = ({ onClose, mediaType }: Media4PopupProps) => {
             </>
           )}
 
-          {audio4 && (
+          {audio4 && audioPreviewUrl && (
             <Box
               sx={{
                 width: "100%",
@@ -435,8 +449,9 @@ const Media4Popup = ({ onClose, mediaType }: Media4PopupProps) => {
             >
               {isVideo ? (
                 <video
-                  src={URL.createObjectURL(audio4[0])}
+                  src={audioPreviewUrl}
                   controls
+                  preload="metadata"
                   autoPlay={false}
                   onLoadedMetadata={(e) =>
                     setDuration4(e.currentTarget.duration)
@@ -445,8 +460,9 @@ const Media4Popup = ({ onClose, mediaType }: Media4PopupProps) => {
                 />
               ) : (
                 <audio
-                  src={URL.createObjectURL(audio4[0])}
+                  src={audioPreviewUrl}
                   controls
+                  preload="metadata"
                   onLoadedMetadata={(e) =>
                     setDuration4(e.currentTarget.duration)
                   }

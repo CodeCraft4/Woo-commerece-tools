@@ -52,10 +52,13 @@ const PopupWrapper = ({
             display: "flex",
             justifyContent: isMobile ? "center" : "flex-start",
             zIndex: 1200,
+            pointerEvents: "none",
           }}
         >
           <Box
+            className="admin-editor-popup-panel"
             sx={{
+              pointerEvents: "auto",
               bgcolor: "white",
               textAlign: "center",
               borderRadius: { xs: "16px 16px 0 0", md: "10px" },

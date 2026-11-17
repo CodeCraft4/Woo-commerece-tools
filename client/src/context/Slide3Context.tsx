@@ -58,6 +58,7 @@ interface TextElement {
 
 interface DraggableImage {
   id: string | any;
+  groupId?: string;
   src: string;
   x: number;
   y: number;
@@ -66,6 +67,7 @@ interface DraggableImage {
   rotation: number;
   zIndex?: number;
   filter?: string
+  locked?: boolean;
   shapePath?: string | null;
 }
 interface DraggableQR {
@@ -485,6 +487,18 @@ export const Slide3Provider: React.FC<{ children: React.ReactNode }> = ({
   const resetSlide3State = () => {
     // 🧹 Clear persisted local storage
     clearSlide3LocalData();
+
+    setBgColor3(null);
+    setBgImage3(null);
+    setBgRect3({ x: 40, y: 40, width: 300, height: 400 });
+    setBgEdit3(false);
+    setBgLocked3(false);
+    setCanEditBg3(true);
+    setCanEditImages3(true);
+    setCanEditStickers3(true);
+    setLayout3(null);
+    setSelectedShapePath3(null);
+    setSelectedShapeImageId3(null);
 
     // Base states
     setActiveIndex3(0);
