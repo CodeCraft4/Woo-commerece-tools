@@ -390,34 +390,19 @@ const Photo4Popup = ({ onClose, activeIndex, isAdminEditor = false }: Photo4Popu
         }}
       >
         <Box
-          component="input"
-          type="file"
-          accept="image/png, image/jpeg, image/heic, image/heif"
-          sx={{
-            position: "absolute",
-            width: { lg: "115px", md: "115px", sm: "115px", xs: "100px" },
-            height: { lg: "115px", md: "115px", sm: "115px", xs: "100px" },
-            opacity: 0,
-            cursor: "pointer",
-            top: 100,
-            left: 20,
-            zIndex: 10,
-          }}
-          onChange={handleFileChange}
-          multiple
-        />
-
-        <Box
+          component="label"
           sx={{
             width: { lg: "115px", md: "115px", sm: "115px", xs: "100px" },
             height: { lg: "115px", md: "115px", sm: "115px", xs: "100px" },
+            boxSizing: "border-box",
+            position: "relative",
+            overflow: "hidden",
             borderRadius: "5px",
             border: `2px solid ${loading ? "#855833ff" : "#3a7bd5"} `,
             display: "flex",
             justifyContent: "center",
             alignItems: "center",
             userSelect: "none",
-            pointerEvents: "none",
             color: "#3a7bd5",
             fontWeight: "bold",
             flexDirection: "column",
@@ -425,6 +410,20 @@ const Photo4Popup = ({ onClose, activeIndex, isAdminEditor = false }: Photo4Popu
             p: 2,
           }}
         >
+          <input
+            type="file"
+            accept="image/*"
+            onChange={handleFileChange}
+            multiple
+            style={{
+              position: "absolute",
+              inset: 0,
+              width: "100%",
+              height: "100%",
+              opacity: 0,
+              cursor: "pointer",
+            }}
+          />
           <ControlPoint fontSize="large" />
           {loading ? "Uploading..." : "Add Photo"}
         </Box>

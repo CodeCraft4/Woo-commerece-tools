@@ -13,6 +13,7 @@ import type { EditorCanvasHandle } from "../EditorCanvas/EditorCanvas";
 import { ADMINS_GOOGLE_FONTS, STICKERS_DATA } from "../../../../../constant/data";
 import PopupWrapper from "../../../../../components/PopupWrapper/PopupWrapper";
 import { COLORS } from "../../../../../constant/color";
+import { buildGoogleFontsUrls, loadGoogleFontsOnce } from "../../../../../constant/googleFonts";
 
 type Props = { activeRef: React.RefObject<EditorCanvasHandle | null> };
 
@@ -21,6 +22,10 @@ const SharedToolbar: React.FC<Props> = ({ activeRef }) => {
     const [fontSize, setFontSize] = useState<number>(20);
     const [fontFamily, setFontFamily] = useState<string>("Arial");
     const [color, setColor] = useState<string>("#000000");
+
+    useEffect(() => {
+        loadGoogleFontsOnce(buildGoogleFontsUrls(ADMINS_GOOGLE_FONTS));
+    }, []);
 
     // --- Fix 1: use a ref for the color input, no global id ---
     const colorInputRef = useRef<HTMLInputElement | null>(null);

@@ -73,15 +73,28 @@ type DeletePick = { id: number | string; source: ActiveTab };
 
 /* ---------------- Helpers ---------------- */
 
-// delete helpers
 const deleteCardById = async (id: number | string) => {
-  const { error } = await supabaseAdmin.from("cards").delete().eq("id", id);
+  const { data, error } = await supabaseAdmin
+    .from("cards")
+    .delete()
+    .eq("id", id)
+    .select("id");
   if (error) throw new Error(error.message);
+  if (!data?.length) {
+    throw new Error("No card was deleted. Check your admin access and the cards delete policy.");
+  }
   return id;
 };
 const deleteTemplateById = async (id: number | string) => {
-  const { error } = await supabaseAdmin.from("templetDesign").delete().eq("id", id);
+  const { data, error } = await supabaseAdmin
+    .from("templetDesign")
+    .delete()
+    .eq("id", id)
+    .select("id");
   if (error) throw new Error(error.message);
+  if (!data?.length) {
+    throw new Error("No template was deleted. Check your admin access and the template delete policy.");
+  }
   return id;
 };
 const getTabIndex = (t: ActiveTab) => (t === "cards" ? 0 : 1);
@@ -413,21 +426,23 @@ const Products = () => {
     mutationFn: deleteCardById,
     onSuccess: (id) => {
       toast.success("Card deleted successfully");
-      queryClient.setQueryData<CardRow[]>(["cards"], (old) => (old ? old.filter((c) => c.id !== id) : []));
+      queryClient.setQueryData<CardRow[]>(["cards"], (old) =>
+        old ? old.filter((card) => String(card.id) !== String(id)) : [],
+      );
       setSelectedToDelete(null);
     },
-    onError: () => toast.error("Error deleting card"),
+    onError: (error: Error) => toast.error(`Error deleting card: ${error.message}`),
   });
   const deleteTemplateMutation = useMutation({
     mutationFn: deleteTemplateById,
     onSuccess: (id) => {
       toast.success("Template deleted successfully");
       queryClient.setQueryData<TemplateDesign[]>(["templates-list"], (old) =>
-        old ? old.filter((t) => t.id !== id) : [],
+        old ? old.filter((template) => String(template.id) !== String(id)) : [],
       );
       setSelectedToDelete(null);
     },
-    onError: () => toast.error("Error deleting template"),
+    onError: (error: Error) => toast.error(`Error deleting template: ${error.message}`),
   });
 
   const handleConfirmDelete = () => {

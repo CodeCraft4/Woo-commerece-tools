@@ -337,38 +337,39 @@ const Video3Popup = ({ onClose }: Video3PopupProps) => {
           {!video3 && (
             <>
               <Box
-                component="input"
-                type="file"
-                accept="video/*"
-                sx={{
-                  position: "absolute",
-                  width: "260px",
-                  height: "110px",
-                  opacity: 0,
-                  cursor: "pointer",
-                  left: 20,
-                  zIndex: 10,
-                }}
-                onChange={handleVideoFileChange}
-                multiple
-              />
-              <Box
+                component="label"
                 sx={{
                   width: "100%",
                   height: "100px",
+                  boxSizing: "border-box",
+                  position: "relative",
+                  overflow: "hidden",
                   borderRadius: "8px",
                   border: "3px dashed #3a7bd5",
                   display: "flex",
                   justifyContent: "center",
                   alignItems: "center",
                   userSelect: "none",
-                  pointerEvents: "none",
                   color: "#3a7bd5",
                   fontWeight: "bold",
                   flexDirection: "column",
                   fontSize: "20px",
                 }}
               >
+                <input
+                  type="file"
+                  accept="video/*,.mov,.mp4,.m4v"
+                  onChange={handleVideoFileChange}
+                  multiple
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    width: "100%",
+                    height: "100%",
+                    opacity: 0,
+                    cursor: "pointer",
+                  }}
+                />
                 <ControlPoint fontSize="large" />
                 Add Video
               </Box>
